@@ -21,10 +21,11 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 from .i18n import DEFAULT_LANGUAGE, normalize, tr
 from .lrc import current_index
 from .lyrics import Lyrics, LyricsCache
+from .paths import app_dir
 from .media import MediaWatcher, NowPlaying
 from .settings_dialog import SettingsDialog
 
-PROJECT_DIR = Path(__file__).resolve().parent.parent
+PROJECT_DIR = app_dir()
 CACHE_DIR = PROJECT_DIR / "cache"
 SETTINGS_FILE = CACHE_DIR / "settings.json"
 

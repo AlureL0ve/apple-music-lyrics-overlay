@@ -7,7 +7,9 @@ import sys
 import traceback
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from .paths import app_dir
+
+ROOT = app_dir()
 LOG_FILE = ROOT / "overlay.log"
 SETTINGS_FILE = ROOT / "cache" / "settings.json"
 
