@@ -195,8 +195,8 @@ class SettingsDialog(QDialog):
         self.sld_bg.setRange(0, 100)
         self.sld_bg.valueChanged.connect(self._bg_changed)
         bg_grid.addWidget(self.sld_bg, 0, 1)
-        self.lbl_bg = QLabel()
-        bg_grid.addWidget(self.lbl_bg, 0, 2)
+        # Same controls as the size rows: thin −, editable number, thin ＋, unit outside.
+        self.spn_bg = self._add_size_controls(bg_grid, 0, self.sld_bg, "%", 5)
         self.lbl_bg_color = QLabel()
         bg_grid.addWidget(self.lbl_bg_color, 1, 0)
         self.btn_bg_color = QPushButton()
@@ -339,7 +339,8 @@ class SettingsDialog(QDialog):
         self.b_open_root.setText(t("btn_open_root"))
         self.b_open_cache.setText(t("btn_open_cache"))
         self.note_saved.setText(t("note_saved"))
-        for spin, step, unit in ((self.spn_size, 5, "%"), (self.spn_w, 10, "px"), (self.spn_h, 10, "px")):
+        for spin, step, unit in ((self.spn_size, 5, "%"), (self.spn_w, 10, "px"), (self.spn_h, 10, "px"),
+                                 (self.spn_bg, 5, "%")):
             lay = spin.parentWidget().layout()
             lay.itemAt(0).widget().setToolTip(t("tip_decrease", step=step, unit=unit))
             lay.itemAt(2).widget().setToolTip(t("tip_increase", step=step, unit=unit))
@@ -430,7 +431,6 @@ class SettingsDialog(QDialog):
     def _bg_changed(self, value: int) -> None:
         if not self._syncing:
             self.overlay.set_bg_opacity(value)
-        self.lbl_bg.setText(tr(self.overlay.language, "transparent") if value == 0 else f"{value}%")
 
     def _set_text_color(self, color: QColor) -> None:
         self.overlay.set_text_color(color)
@@ -713,7 +713,7 @@ class SettingsDialog(QDialog):
             self.sld_h.setValue(int(o.user_height))
             self.spn_h.setValue(int(o.user_height))
             self.sld_bg.setValue(int(o.bg_opacity))
-            self.lbl_bg.setText(tr(o.language, "transparent") if o.bg_opacity == 0 else f"{o.bg_opacity}%")
+            self.spn_bg.setValue(int(o.bg_opacity))
             off = o.offset
             self.lbl_offset.setText(tr(o.language, "offset_zero") if off == 0 else
                                     tr(o.language, "offset_value",

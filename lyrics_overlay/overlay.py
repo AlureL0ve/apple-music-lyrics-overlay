@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import (
-    QAbstractNativeEventFilter, QPoint, QPointF, QRectF, Qt, QTimer, Signal,
+    QAbstractNativeEventFilter, QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import (
     QAction, QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap,
@@ -68,7 +68,8 @@ BUTTON_POSITIONS = {
     "top_center": "頂部置中",
 }
 
-SNAP_DISTANCE = 8    # px: while dragging, cursor this close to a screen edge -> window snaps flush to it
+SNAP_DISTANCE = 4    # px: while dragging, cursor this close to a screen edge or centre line -> window snaps
+SNAP_ANIM_MS = 150   # short ease-out movement when a snap takes hold
 
 
 def load_settings() -> dict:
@@ -340,6 +341,11 @@ class LyricsOverlay(QWidget):
         self._follow_base = (self.width(), self.user_height, self.font_scale)
 
         self._drag_start: QPoint | None = None
+        self._snap_anim_target: QPoint | None = None
+        self._snap_anim = QPropertyAnimation(self, b"pos", self)
+        self._snap_anim.setDuration(SNAP_ANIM_MS)
+        self._snap_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._snap_anim.finished.connect(self._snap_anim_finished)
         self._hover = False
         self._pressed_button: str | None = None
         # Locked-state unlock icon: hidden unless the mouse is inside the overlay
@@ -878,12 +884,16 @@ class LyricsOverlay(QWidget):
         QApplication.quit()
 
     def _save(self) -> None:
-        anchor_y = self.y()
+        save_x, save_y = self.x(), self.y()
+        if self._snap_anim_target is not None:
+            # Save the snap destination, not a point the animation is still passing through.
+            save_x, save_y = self._snap_anim_target.x(), self._snap_anim_target.y()
+        anchor_y = save_y
         if self._auto_expanded and self._anchor_y is not None:
             anchor_y = self._anchor_y
         before = dict(self.settings)
         self.settings.update({
-            "x": self.x(), "y": anchor_y,
+            "x": save_x, "y": anchor_y,
             "edge_snap": self.edge_snap,
             "button_pos": self.button_pos,
             "language": self.language,
@@ -1007,28 +1017,80 @@ class LyricsOverlay(QWidget):
         self.update()
 
     # ---------- edge snapping ----------
-    def _snap_to_edges(self, cursor) -> None:
-        """Snap flush to screen edges when the mouse cursor is near them (not the window edge).
+    def _snap_anim_finished(self) -> None:
+        self._snap_anim_target = None
 
-        The window is first put where the drag would place it, so moving the cursor
-        away from the edge while still dragging lets the window follow the mouse again.
+    def _stop_snap_animation(self) -> None:
+        if self._snap_anim.state() == QPropertyAnimation.State.Running:
+            self._snap_anim.stop()
+        self._snap_anim_target = None
+
+    def _animate_snap(self, x: int, y: int) -> None:
+        target = QPoint(int(x), int(y))
+        if self.pos() == target:
+            self._stop_snap_animation()
+            return
+        if (self._snap_anim_target == target
+                and self._snap_anim.state() == QPropertyAnimation.State.Running):
+            return
+        self._snap_anim.stop()
+        self._snap_anim.setStartValue(self.pos())
+        self._snap_anim.setEndValue(target)
+        self._snap_anim_target = target
+        self._snap_anim.start()
+
+    def _snap_target(self, cursor) -> tuple[int, int, bool]:
+        """Where the drag should put the window, and whether that place is a snap.
+
+        Edges and the screen centre use the mouse cursor, not the window edge.
+        The centre snaps one axis at a time: the cursor near the vertical centre
+        line centres the window horizontally, and near the horizontal centre line
+        centres it vertically.
         """
         free = cursor - self._drag_start
         x, y = free.x(), free.y()
+        snapped = False
         if self.edge_snap:
             screen = QApplication.screenAt(cursor)
             g = screen.availableGeometry() if screen is not None else self._screen_geometry()
             w, h = self.width(), self.height()
             left, top = g.x(), g.y()
             right, bottom = g.x() + g.width(), g.y() + g.height()
+            centre_x = left + g.width() / 2
+            centre_y = top + g.height() / 2
             if cursor.x() - left <= SNAP_DISTANCE:
                 x = left
+                snapped = True
             elif right - cursor.x() <= SNAP_DISTANCE:
                 x = right - w
+                snapped = True
+            elif abs(cursor.x() - centre_x) <= SNAP_DISTANCE:
+                x = int(round(centre_x - w / 2))
+                snapped = True
             if cursor.y() - top <= SNAP_DISTANCE:
                 y = top
+                snapped = True
             elif bottom - cursor.y() <= SNAP_DISTANCE:
                 y = bottom - h
+                snapped = True
+            elif abs(cursor.y() - centre_y) <= SNAP_DISTANCE:
+                y = int(round(centre_y - h / 2))
+                snapped = True
+        return x, y, snapped
+
+    def _snap_to_edges(self, cursor, animate: bool = True) -> None:
+        """Place the dragged window, snapping to edges or the screen centre when enabled.
+
+        A snap moves with a short ease-out animation. Following the mouse stays immediate,
+        and moving the cursor away from the snap zone while dragging follows the mouse again.
+        """
+        if self._drag_start is None:
+            return
+        x, y, snapped = self._snap_target(cursor)
+        if snapped and animate:
+            self._animate_snap(x, y)
+            return
+        self._stop_snap_animation()
         if (x, y) != (self.x(), self.y()):
             self.move(x, y)
 
@@ -1073,13 +1135,17 @@ class LyricsOverlay(QWidget):
                 self._pressed_button = btn
                 event.accept()
                 return
+            if self._snap_anim_target is not None:
+                # Finish a snap animation before measuring the grab point.
+                target = self._snap_anim_target
+                self._stop_snap_animation()
+                self.move(target)
             self._drag_start = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
 
     def mouseMoveEvent(self, event) -> None:
         if self._drag_start is not None and event.buttons() & Qt.LeftButton:
             cursor = event.globalPosition().toPoint()
-            self.move(cursor - self._drag_start)
             self._snap_to_edges(cursor)
             event.accept()
 
@@ -1101,7 +1167,8 @@ class LyricsOverlay(QWidget):
             # Snap first (if the cursor is still near an edge), then remember the final position.
             self._snap_to_edges(event.globalPosition().toPoint())
             self._drag_start = None
-            self._anchor_y = self.y()
+            self._anchor_y = (self._snap_anim_target.y()
+                              if self._snap_anim_target is not None else self.y())
             if self._auto_expanded:
                 # Keep the expansion consistent with the new position.
                 self._auto_expanded = False
