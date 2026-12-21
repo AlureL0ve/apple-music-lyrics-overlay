@@ -1148,6 +1148,7 @@ class LyricsOverlay(QWidget):
         header = ""
         rows: list[tuple[str, str]]
         key_is_current = False
+        album_rows_shown = False
 
         if snap.error:
             rows = [(tr(self.language, "read_error"), "message"), (snap.error[:80], "dim")]
@@ -1177,6 +1178,7 @@ class LyricsOverlay(QWidget):
                         (tr(self.language, "download_failed"), "dim")]
             elif self.lyrics.instrumental:
                 # Instrumental tracks are treated as having no lyrics.
+                album_rows_shown = True
                 rows = self._album_artist_rows(snap, tr(self.language, "no_lyrics"))
                 header = ""
             elif self.lyrics.has_synced:
@@ -1185,25 +1187,36 @@ class LyricsOverlay(QWidget):
                 key_is_current = True
             elif any(p.strip() for p in self.lyrics.plain):
                 # Unsynced lyrics: show album, artist and a note, not the lyric text.
+                album_rows_shown = True
                 rows = self._album_artist_rows(snap, tr(self.language, "unsynced"))
                 header = ""
             else:
+                album_rows_shown = True
                 rows = self._album_artist_rows(snap, tr(self.language, "no_lyrics"))
                 header = ""
 
         if snap.has_session and snap.title:
             self._album = (snap.album or "").strip()
             self._artist = (snap.artist or "").strip()
-        # Optional album and artist, centred below synced lyrics. Songs without synced lyrics
-        # already show album, artist and 無時間軸 / 無歌詞, so nothing is added there.
+            self._title = (snap.title or "").strip()
+        # Optional song title, album and artist, centred below synced lyrics, in the same
+        # smaller style. Songs without synced lyrics already show album, artist and
+        # 無時間軸 / 無歌詞; there the song title is added only when it is not already shown
+        # (it is shown in place of a missing album), and nothing is duplicated.
         if (self.show_album_artist and self.lyrics_on and snap.has_session and snap.title
-                and key_is_current and self.lyrics is not None and self.lyrics_state == "ready"
-                and self.lyrics.has_synced and not self.lyrics.instrumental):
-            rows = list(rows)
-            if self._album:
-                rows.append((self._album, "side"))
-            if self._artist:
-                rows.append((self._artist, "side"))
+                and self.lyrics is not None and self.lyrics_state == "ready"):
+            title = getattr(self, "_title", "")
+            if key_is_current and self.lyrics.has_synced and not self.lyrics.instrumental:
+                rows = list(rows)
+                if title:
+                    rows.append((title, "faint"))
+                if self._album:
+                    rows.append((self._album, "faint"))
+                if self._artist:
+                    rows.append((self._artist, "faint"))
+            elif album_rows_shown and title and self._album and title != self._album:
+                rows = list(rows)
+                rows.insert(0, (title, "faint"))
 
         state = (header, rows)
         if state != self._last_drawn:
