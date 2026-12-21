@@ -125,6 +125,9 @@ class SettingsDialog(QDialog):
         self.note_h = note_h
         note_h.setWordWrap(True)
         win_grid.addWidget(note_h, 2, 0, 1, 3)
+        self.chk_follow = QCheckBox()
+        self.chk_follow.toggled.connect(self._follow_toggle)
+        win_grid.addWidget(self.chk_follow, 3, 0, 1, 3)
 
         self.lbl_lyric_color = QLabel()
         grid.addWidget(self.lbl_lyric_color, 1, 0)
@@ -222,6 +225,7 @@ class SettingsDialog(QDialog):
         for i in range(self.cmb_pos.count()):
             self.cmb_pos.setItemText(i, t("pos_" + str(self.cmb_pos.itemData(i))))
         self.lbl_lang.setText(t("lbl_language"))
+        self.chk_follow.setText(t("chk_follow"))
         self.grp_look.setTitle(t("grp_look"))
         self.lbl_lyric_size.setText(t("lbl_lyric_size"))
         self.grp_window.setTitle(t("grp_window"))
@@ -306,6 +310,10 @@ class SettingsDialog(QDialog):
         if not self._syncing and index >= 0:
             self.overlay.set_button_pos(self.cmb_pos.itemData(index))
 
+    def _follow_toggle(self, value: bool) -> None:
+        if not self._syncing:
+            self.overlay.set_follow_font(value)
+
     def _snap_toggle(self, value: bool) -> None:
         if not self._syncing:
             self.overlay.set_edge_snap(value)
@@ -364,6 +372,15 @@ class SettingsDialog(QDialog):
             self.chk_on.setChecked(o.lyrics_on)
             self.chk_lock.setChecked(o.locked)
             self.chk_snap.setChecked(o.edge_snap)
+            self.chk_follow.setChecked(o.follow_font)
+            # While the size follows the lyric size, window size controls are disabled.
+            for spin in (self.spn_w, self.spn_h):
+                lay = spin.parentWidget().layout()
+                for idx in (0, 2):
+                    lay.itemAt(idx).widget().setEnabled(not o.follow_font)
+                spin.setEnabled(not o.follow_font)
+            self.sld_w.setEnabled(not o.follow_font)
+            self.sld_h.setEnabled(not o.follow_font)
             idx = self.cmb_pos.findData(o.button_pos)
             self.cmb_pos.setCurrentIndex(max(0, idx))
             self.sld_size.setValue(int(round(o.font_scale * 100)))

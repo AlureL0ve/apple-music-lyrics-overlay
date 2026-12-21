@@ -53,6 +53,7 @@ DEFAULTS = {
     "edge_snap": True,
     "button_pos": "top_right",
     "language": DEFAULT_LANGUAGE,
+    "follow_font": False,
 }
 
 BUTTON_POSITIONS = {
@@ -62,7 +63,7 @@ BUTTON_POSITIONS = {
     "top_center": "頂部置中",
 }
 
-SNAP_DISTANCE = 24   # px: drag ends this close to a screen edge -> snap flush to it
+SNAP_DISTANCE = 32   # px: while dragging, cursor this close to a screen edge -> window snaps flush to it
 
 
 def load_settings() -> dict:
@@ -117,6 +118,10 @@ class _HotkeyFilter(QAbstractNativeEventFilter):
 
 ICON_SIZE = 18.0      # thin-line icons, B2 「幾何線條」 + B3 eye
 ICON_STROKE = 1.5
+ICON_DRAW_SCALE = 0.9  # icons drawn 10% smaller
+EDGE_GAP_RIGHT = 7.2   # gap from the right edge to the button click area (was 6, +20%)
+EDGE_GAP_TOP = 6.0     # was 5, +20%
+EDGE_GAP_BOTTOM = 6.0  # was 5, +20%
 
 
 def _icon_pen(alpha: int = 235) -> QPen:
@@ -135,6 +140,10 @@ def draw_icon(p: QPainter, name: str, cx: float, cy: float, alpha: int = 235,
     p.setRenderHint(QPainter.Antialiasing)
     p.setBrush(Qt.NoBrush)
     p.setPen(_icon_pen(alpha))
+    # Draw 10% smaller around the same centre (stroke scales too).
+    p.translate(cx, cy)
+    p.scale(ICON_DRAW_SCALE, ICON_DRAW_SCALE)
+    p.translate(-cx, -cy)
     if name == "power":
         # B3 eye: almond outline from two arcs, small circle pupil.
         if not lyrics_on:
@@ -188,7 +197,7 @@ class UnlockButton(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setFixedSize(30, 30)
+        self.setFixedSize(30, 30)  # click area unchanged, easy to click
         self.setToolTip(tr(overlay.language, "unlock_tip"))
         self.setCursor(Qt.PointingHandCursor)
         self._pressed = False
@@ -196,10 +205,7 @@ class UnlockButton(QWidget):
     def place(self) -> None:
         o = self.overlay
         pos = getattr(o, "button_pos", "top_right")
-        if pos == "top_right":
-            # Same spot as the (hidden) lock / close area at the top right.
-            self.move(o.x() + o.width() - self.width() - 8, o.y() + 3)
-            return
+        # Centre the unlock icon on the (hidden) lock icon, in every position.
         # Other positions: centre the unlock icon on the (hidden) lock icon.
         lock = o._button_rects()["lock"]
         c = lock.center()
@@ -267,6 +273,9 @@ class LyricsOverlay(QWidget):
         self.button_pos = str(s.get("button_pos", DEFAULTS["button_pos"]))
         # No language saved yet -> English.
         self.language = normalize(s.get("language", DEFAULT_LANGUAGE))
+        # Overlay size follows lyric size (optional, default off).
+        self.follow_font = bool(s.get("follow_font", DEFAULTS["follow_font"]))
+        self._follow_base = None  # (width, chosen height, font scale) proportion base
         if self.button_pos not in BUTTON_POSITIONS:
             self.button_pos = DEFAULTS["button_pos"]
         # Height the user chose. The window may temporarily grow taller than this
@@ -297,6 +306,7 @@ class LyricsOverlay(QWidget):
             self.move(screen.x() + (screen.width() - width) // 2,
                       screen.y() + screen.height() - self.height() - 60)
         self._anchor_y = self.y()
+        self._follow_base = (self.width(), self.user_height, self.font_scale)
 
         self._drag_start: QPoint | None = None
         self._hover = False
@@ -366,27 +376,23 @@ class LyricsOverlay(QWidget):
         pos = getattr(self, "button_pos", "top_right")
         rects = {}
         if pos == "right_vertical":
-            x = self.width() - size - 6
-            avail = self.height() - 4
-            if row > avail:
-                # Short window: tighten the spacing (and the click area if needed) so all four fit.
-                gap = max(0.0, min(gap, (avail - n_count * 18.0) / (n_count - 1)))
-                size = min(size, (avail - (n_count - 1) * gap) / n_count)
-                row = n_count * size + (n_count - 1) * gap
-                x = self.width() - size - 6
-            y = max(2.0, (self.height() - row) / 2)
-            for n in names:
-                rects[n] = QRectF(x, y, size, size)
-                y += size + gap
-            return rects
+            if self.height() >= row + 4:
+                x = self.width() - size - EDGE_GAP_RIGHT
+                y = (self.height() - row) / 2
+                for n in names:
+                    rects[n] = QRectF(x, y, size, size)
+                    y += size + gap
+                return rects
+            # Too short to stack all four at full size: lay them out horizontally
+            # at the top right, keeping the normal hit area (26 px, larger than the icon).
         if pos == "bottom_right":
-            y = self.height() - size - 5
+            y = self.height() - size - EDGE_GAP_BOTTOM
         else:
-            y = 5.0
+            y = EDGE_GAP_TOP
         if pos == "top_center":
             x = (self.width() - row) / 2
         else:
-            x = self.width() - row - 6
+            x = self.width() - row - EDGE_GAP_RIGHT
         for n in names:
             rects[n] = QRectF(x, y, size, size)
             x += size + gap
@@ -597,13 +603,34 @@ class LyricsOverlay(QWidget):
         set_long(hwnd, GWL_EXSTYLE, style)
 
     def set_font_scale(self, value: float) -> None:
-        """Change lyric text size only; the window size is independent."""
+        """Change lyric text size. The window size is independent unless follow_font is on."""
+        old_scale = self.font_scale
         self.font_scale = min(3.0, max(0.5, float(value)))
         self._last_drawn = None
+        if self.follow_font and self.font_scale != old_scale:
+            self._scale_window_with_font()
         self._save()
         self._apply_auto_height()
         self._sync_dialog()
         self.update()
+
+    def _scale_window_with_font(self) -> None:
+        if self._follow_base is None:
+            self._follow_base = (self.width(), self.user_height, self.font_scale)
+        bw, bh, bs = self._follow_base
+        ratio = self.font_scale / bs if bs > 0 else 1.0
+        self._applying_follow = True
+        try:
+            self.set_window_size(int(round(bw * ratio)), int(round(bh * ratio)))
+        finally:
+            self._applying_follow = False
+
+    def set_follow_font(self, value: bool) -> None:
+        self.follow_font = bool(value)
+        # Current size and lyric size become the base for later lyric-size changes.
+        self._follow_base = (self.width(), self.user_height, self.font_scale)
+        self._save()
+        self._sync_dialog()
 
     def set_window_size(self, width: int | None = None, height: int | None = None) -> None:
         """Change overlay window size only; lyric text size is independent."""
@@ -622,6 +649,9 @@ class LyricsOverlay(QWidget):
         self._apply_auto_height()
         self._update_unlock_button()
         self._last_drawn = None
+        if self.follow_font and not getattr(self, "_applying_follow", False):
+            # A manual size change becomes the new base for later lyric-size changes.
+            self._follow_base = (self.width(), self.user_height, self.font_scale)
         self._save()
         self._sync_dialog()
         self.update()
@@ -703,6 +733,7 @@ class LyricsOverlay(QWidget):
             "edge_snap": self.edge_snap,
             "button_pos": self.button_pos,
             "language": self.language,
+            "follow_font": self.follow_font,
             "locked": self.locked,
             "lyrics_on": self.lyrics_on,
             "offset": self.offset,
@@ -811,21 +842,28 @@ class LyricsOverlay(QWidget):
         self.update()
 
     # ---------- edge snapping ----------
-    def _snap_to_edges(self) -> None:
-        if not self.edge_snap:
-            return
-        g = self._screen_geometry()
-        x, y, w, h = self.x(), self.y(), self.width(), self.height()
-        left, top = g.x(), g.y()
-        right, bottom = g.x() + g.width(), g.y() + g.height()
-        if abs(x - left) <= SNAP_DISTANCE:
-            x = left
-        elif abs((x + w) - right) <= SNAP_DISTANCE:
-            x = right - w
-        if abs(y - top) <= SNAP_DISTANCE:
-            y = top
-        elif abs((y + h) - bottom) <= SNAP_DISTANCE:
-            y = bottom - h
+    def _snap_to_edges(self, cursor) -> None:
+        """Snap flush to screen edges when the mouse cursor is near them (not the window edge).
+
+        The window is first put where the drag would place it, so moving the cursor
+        away from the edge while still dragging lets the window follow the mouse again.
+        """
+        free = cursor - self._drag_start
+        x, y = free.x(), free.y()
+        if self.edge_snap:
+            screen = QApplication.screenAt(cursor)
+            g = screen.availableGeometry() if screen is not None else self._screen_geometry()
+            w, h = self.width(), self.height()
+            left, top = g.x(), g.y()
+            right, bottom = g.x() + g.width(), g.y() + g.height()
+            if cursor.x() - left <= SNAP_DISTANCE:
+                x = left
+            elif right - cursor.x() <= SNAP_DISTANCE:
+                x = right - w
+            if cursor.y() - top <= SNAP_DISTANCE:
+                y = top
+            elif bottom - cursor.y() <= SNAP_DISTANCE:
+                y = bottom - h
         if (x, y) != (self.x(), self.y()):
             self.move(x, y)
 
@@ -858,7 +896,9 @@ class LyricsOverlay(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         if self._drag_start is not None and event.buttons() & Qt.LeftButton:
-            self.move(event.globalPosition().toPoint() - self._drag_start)
+            cursor = event.globalPosition().toPoint()
+            self.move(cursor - self._drag_start)
+            self._snap_to_edges(cursor)
             event.accept()
 
     def mouseReleaseEvent(self, event) -> None:
@@ -876,9 +916,9 @@ class LyricsOverlay(QWidget):
                     self.quit()
             return
         if self._drag_start is not None:
+            # Snap first (if the cursor is still near an edge), then remember the final position.
+            self._snap_to_edges(event.globalPosition().toPoint())
             self._drag_start = None
-            # Snap first, then remember the final (snapped) position.
-            self._snap_to_edges()
             self._anchor_y = self.y()
             if self._auto_expanded:
                 # Keep the expansion consistent with the new position.
