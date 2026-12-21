@@ -63,7 +63,7 @@ BUTTON_POSITIONS = {
     "top_center": "頂部置中",
 }
 
-SNAP_DISTANCE = 32   # px: while dragging, cursor this close to a screen edge -> window snaps flush to it
+SNAP_DISTANCE = 16   # px: while dragging, cursor this close to a screen edge -> window snaps flush to it
 
 
 def load_settings() -> dict:
