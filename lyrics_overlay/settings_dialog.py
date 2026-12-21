@@ -82,6 +82,15 @@ class SettingsDialog(QDialog):
         self.chk_snap = QCheckBox()
         self.chk_snap.toggled.connect(self._snap_toggle)
         state_layout.addWidget(self.chk_snap)
+        snap_grid = QGridLayout()
+        self.lbl_snap_strength = QLabel()
+        snap_grid.addWidget(self.lbl_snap_strength, 0, 0)
+        self.sld_snap = QSlider(Qt.Horizontal)
+        self.sld_snap.setRange(1, 32)
+        self.sld_snap.valueChanged.connect(self._snap_strength_changed)
+        snap_grid.addWidget(self.sld_snap, 0, 1)
+        self.spn_snap = self._add_size_controls(snap_grid, 0, self.sld_snap, "px", 1)
+        state_layout.addLayout(snap_grid)
         pos_row = QHBoxLayout()
         self.lbl_pos = QLabel()
         pos_row.addWidget(self.lbl_pos)
@@ -305,6 +314,7 @@ class SettingsDialog(QDialog):
         self.chk_on.setText(t("chk_show"))
         self.chk_lock.setText(t("chk_lock"))
         self.chk_snap.setText(t("chk_snap"))
+        self.lbl_snap_strength.setText(t("lbl_snap_strength"))
         self.lbl_pos.setText(t("lbl_button_pos"))
         for i in range(self.cmb_pos.count()):
             self.cmb_pos.setItemText(i, t("pos_" + str(self.cmb_pos.itemData(i))))
@@ -340,7 +350,7 @@ class SettingsDialog(QDialog):
         self.b_open_cache.setText(t("btn_open_cache"))
         self.note_saved.setText(t("note_saved"))
         for spin, step, unit in ((self.spn_size, 5, "%"), (self.spn_w, 10, "px"), (self.spn_h, 10, "px"),
-                                 (self.spn_bg, 5, "%")):
+                                 (self.spn_bg, 5, "%"), (self.spn_snap, 1, "px")):
             lay = spin.parentWidget().layout()
             lay.itemAt(0).widget().setToolTip(t("tip_decrease", step=step, unit=unit))
             lay.itemAt(2).widget().setToolTip(t("tip_increase", step=step, unit=unit))
@@ -408,6 +418,10 @@ class SettingsDialog(QDialog):
     def _outline_toggle(self, value: bool) -> None:
         if not self._syncing:
             self.overlay.set_text_outline(value)
+
+    def _snap_strength_changed(self, value: int) -> None:
+        if not self._syncing:
+            self.overlay.set_snap_distance(value)
 
     def _snap_toggle(self, value: bool) -> None:
         if not self._syncing:
@@ -694,6 +708,8 @@ class SettingsDialog(QDialog):
             self.chk_on.setChecked(o.lyrics_on)
             self.chk_lock.setChecked(o.locked)
             self.chk_snap.setChecked(o.edge_snap)
+            self.sld_snap.setValue(int(o.snap_distance))
+            self.spn_snap.setValue(int(o.snap_distance))
             self.chk_follow.setChecked(o.follow_font)
             # While the size follows the lyric size, window size controls are disabled.
             for spin in (self.spn_w, self.spn_h):
@@ -732,3 +748,9 @@ class SettingsDialog(QDialog):
         finally:
             self._syncing = False
         QTimer.singleShot(0, self._fix_layout)
+
+    def closeEvent(self, event) -> None:
+        super().closeEvent(event)
+        trim = getattr(self.overlay, "_trim_working_set", None)
+        if trim is not None:
+            QTimer.singleShot(300, trim)

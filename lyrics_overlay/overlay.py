@@ -51,6 +51,7 @@ DEFAULTS = {
     "locked": False,
     "lyrics_on": True,
     "edge_snap": True,
+    "snap_distance": 8,    # px: snap strength for edges and the screen centre
     "button_pos": "top_right",
     "language": DEFAULT_LANGUAGE,
     "follow_font": False,
@@ -68,7 +69,7 @@ BUTTON_POSITIONS = {
     "top_center": "頂部置中",
 }
 
-SNAP_DISTANCE = 4    # px: while dragging, cursor this close to a screen edge or centre line -> window snaps
+SNAP_DISTANCE = 8    # px: while dragging, cursor this close to a screen edge or centre line -> window snaps
 SNAP_ANIM_MS = 150   # short ease-out movement when a snap takes hold
 
 
@@ -302,6 +303,11 @@ class LyricsOverlay(QWidget):
         self.locked = bool(s.get("locked", False))
         self.lyrics_on = bool(s.get("lyrics_on", True))
         self.edge_snap = bool(s.get("edge_snap", DEFAULTS["edge_snap"]))
+        try:
+            self.snap_distance = int(s.get("snap_distance", DEFAULTS["snap_distance"]))
+        except (TypeError, ValueError):
+            self.snap_distance = DEFAULTS["snap_distance"]
+        self.snap_distance = min(32, max(1, self.snap_distance))
         self.button_pos = str(s.get("button_pos", DEFAULTS["button_pos"]))
         # No language saved yet -> English.
         self.language = normalize(s.get("language", DEFAULT_LANGUAGE))
@@ -391,6 +397,9 @@ class LyricsOverlay(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(60)
+        # After startup allocations settle, drop unused resident pages.
+        # Private bytes stay the same; the working set falls until those pages are used again.
+        QTimer.singleShot(8000, self._trim_working_set)
 
         self.top_timer = QTimer(self)
         self.top_timer.timeout.connect(self._reassert_top)
@@ -548,6 +557,11 @@ class LyricsOverlay(QWidget):
 
     def set_edge_snap(self, value: bool) -> None:
         self.edge_snap = bool(value)
+        self._save()
+        self._sync_dialog()
+
+    def set_snap_distance(self, value: int) -> None:
+        self.snap_distance = min(32, max(1, int(value)))
         self._save()
         self._sync_dialog()
 
@@ -895,6 +909,7 @@ class LyricsOverlay(QWidget):
         self.settings.update({
             "x": save_x, "y": anchor_y,
             "edge_snap": self.edge_snap,
+            "snap_distance": self.snap_distance,
             "button_pos": self.button_pos,
             "language": self.language,
             "follow_font": self.follow_font,
@@ -1058,22 +1073,22 @@ class LyricsOverlay(QWidget):
             right, bottom = g.x() + g.width(), g.y() + g.height()
             centre_x = left + g.width() / 2
             centre_y = top + g.height() / 2
-            if cursor.x() - left <= SNAP_DISTANCE:
+            if cursor.x() - left <= self.snap_distance:
                 x = left
                 snapped = True
-            elif right - cursor.x() <= SNAP_DISTANCE:
+            elif right - cursor.x() <= self.snap_distance:
                 x = right - w
                 snapped = True
-            elif abs(cursor.x() - centre_x) <= SNAP_DISTANCE:
+            elif abs(cursor.x() - centre_x) <= self.snap_distance:
                 x = int(round(centre_x - w / 2))
                 snapped = True
-            if cursor.y() - top <= SNAP_DISTANCE:
+            if cursor.y() - top <= self.snap_distance:
                 y = top
                 snapped = True
-            elif bottom - cursor.y() <= SNAP_DISTANCE:
+            elif bottom - cursor.y() <= self.snap_distance:
                 y = bottom - h
                 snapped = True
-            elif abs(cursor.y() - centre_y) <= SNAP_DISTANCE:
+            elif abs(cursor.y() - centre_y) <= self.snap_distance:
                 y = int(round(centre_y - h / 2))
                 snapped = True
         return x, y, snapped
@@ -1093,6 +1108,19 @@ class LyricsOverlay(QWidget):
         self._stop_snap_animation()
         if (x, y) != (self.x(), self.y()):
             self.move(x, y)
+
+    def _trim_working_set(self) -> None:
+        """Ask Windows to release resident pages that are not needed right now."""
+        if sys.platform != "win32":
+            return
+        try:
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            psapi.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
+            psapi.EmptyWorkingSet(k32.GetCurrentProcess())
+        except Exception:
+            pass
 
     def _reassert_top(self) -> None:
         if self.isVisible():
