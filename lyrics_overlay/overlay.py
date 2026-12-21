@@ -1,14 +1,17 @@
-"""Frameless, transparent, always-on-top lyrics window."""
+"""Frameless, transparent, always-on-top lyrics window (v2)."""
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes
 import json
 import sys
 import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QAbstractNativeEventFilter, QPoint, QRectF, Qt, QTimer, Signal,
+)
 from PySide6.QtGui import (
     QAction, QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap,
 )
@@ -17,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 from .lrc import current_index
 from .lyrics import Lyrics, LyricsCache
 from .media import MediaWatcher, NowPlaying
+from .settings_dialog import SettingsDialog
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 CACHE_DIR = PROJECT_DIR / "cache"
@@ -25,12 +29,32 @@ SETTINGS_FILE = CACHE_DIR / "settings.json"
 GWL_EXSTYLE = -20
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_LAYERED = 0x00080000
-WS_EX_NOACTIVATE = 0x08000000
+
+WM_HOTKEY = 0x0312
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_NOREPEAT = 0x4000
+HOTKEY_ID = 0x4C59  # "LY"
+HOTKEY_TEXT = "Ctrl+Alt+Shift+L"
+
+DEFAULTS = {
+    "font_scale": 1.0,
+    "win_width": 0,   # 0 = automatic default
+    "win_height": 0,
+    "text_color": "#FFFFFF",
+    "bg_opacity": 0,       # 0-100 %
+    "bg_color": "#000000",
+    "offset": 0.0,
+    "locked": False,
+    "lyrics_on": True,
+}
 
 
 def load_settings() -> dict:
     try:
-        return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -61,6 +85,86 @@ def make_icon() -> QIcon:
     return QIcon(pm)
 
 
+class _HotkeyFilter(QAbstractNativeEventFilter):
+    def __init__(self, callback) -> None:
+        super().__init__()
+        self.callback = callback
+
+    def nativeEventFilter(self, event_type, message):
+        try:
+            if bytes(event_type) == b"windows_generic_MSG":
+                msg = ctypes.wintypes.MSG.from_address(int(message))
+                if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                    self.callback()
+        except Exception:
+            pass
+        return False, 0
+
+
+class UnlockButton(QWidget):
+    """Small separate always-on-top window shown while the overlay is locked.
+
+    The overlay itself is click-through when locked, so this separate window
+    stays clickable and lets the user unlock from the overlay.
+    """
+
+    def __init__(self, overlay: "LyricsOverlay") -> None:
+        super().__init__(None)
+        self.overlay = overlay
+        self.setWindowTitle("解除鎖定歌詞懸浮窗")
+        self.setWindowFlags(
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setFixedSize(74, 30)
+        self.setToolTip("按一下解除鎖定")
+        self.setCursor(Qt.PointingHandCursor)
+        self._pressed = False
+
+    def place(self) -> None:
+        o = self.overlay
+        self.move(o.x() + o.width() - self.width() - 10, o.y() + 8)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(255, 255, 255, 140), 1))
+        p.setBrush(QColor(25, 25, 25, 215 if not self._pressed else 245))
+        p.drawRoundedRect(r, 14, 14)
+        pen = QPen(QColor(255, 220, 120), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(10, 14, 12, 9), 2, 2)
+        path = QPainterPath()
+        path.moveTo(13, 14)
+        path.lineTo(13, 10)
+        path.arcTo(QRectF(13, 5, 8, 9), 180, -180)
+        p.drawPath(path)
+        f = QFont("Microsoft JhengHei UI")
+        f.setPixelSize(14)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(255, 255, 255))
+        p.drawText(QRectF(26, 0, 46, 30), Qt.AlignCenter, "解鎖")
+        p.end()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._pressed = True
+            self.update()
+            event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self._pressed:
+            self._pressed = False
+            self.update()
+            if self.rect().contains(event.position().toPoint()):
+                self.overlay.set_locked(False)
+            event.accept()
+
+
 class LyricsOverlay(QWidget):
     lyrics_ready = Signal(object, object)  # song key, Lyrics
 
@@ -72,24 +176,39 @@ class LyricsOverlay(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setMouseTracking(True)
 
         self.settings = load_settings()
-        self.locked = bool(self.settings.get("locked", False))
-        self.click_through = False
-        self.offset = float(self.settings.get("offset", 0.0))  # lyrics timing offset, seconds
-        self.font_scale = float(self.settings.get("font_scale", 1.0))
+        s = self.settings
+        self.font_scale = float(s.get("font_scale", DEFAULTS["font_scale"]))
+        self.text_color = QColor(s.get("text_color", DEFAULTS["text_color"]))
+        if not self.text_color.isValid():
+            self.text_color = QColor(DEFAULTS["text_color"])
+        self.bg_opacity = int(s.get("bg_opacity", DEFAULTS["bg_opacity"]))
+        self.bg_color = QColor(s.get("bg_color", DEFAULTS["bg_color"]))
+        self.offset = float(s.get("offset", 0.0))  # lyrics timing offset, seconds
+        self.locked = bool(s.get("locked", False))
+        self.lyrics_on = bool(s.get("lyrics_on", True))
+        self._saved_w = int(s.get("win_width", 0) or 0)
+        self._saved_h = int(s.get("win_height", 0) or 0)
 
         screen = QApplication.primaryScreen().availableGeometry()
-        width = int(min(1100, screen.width() * 0.62))
-        self.resize(width, int(250 * self.font_scale))
-        if "x" in self.settings and "y" in self.settings:
-            self.move(int(self.settings["x"]), int(self.settings["y"]))
+        self.default_width = int(min(1100, screen.width() * 0.62))
+        width = self._saved_w if self._saved_w > 0 else self.default_width
+        # Older settings had no window size: keep the old look (height followed font size).
+        height = self._saved_h if self._saved_h > 0 else int(250 * self.font_scale)
+        self.setMinimumSize(220, 60)
+        self.resize(width, height)
+        if "x" in s and "y" in s:
+            self.move(int(s["x"]), int(s["y"]))
             self._keep_on_screen()
         else:
             self.move(screen.x() + (screen.width() - width) // 2,
                       screen.y() + screen.height() - self.height() - 60)
 
         self._drag_start: QPoint | None = None
+        self._hover = False
+        self._pressed_button: str | None = None
 
         # What to draw: a header and a list of (text, role) rows.
         self.header = ""
@@ -106,11 +225,23 @@ class LyricsOverlay(QWidget):
 
         self.lyrics_ready.connect(self._on_lyrics_ready)
 
+        self.settings_dialog: SettingsDialog | None = None
+        self.hotkey_ok = False
+
         self.tray = QSystemTrayIcon(make_icon(), self)
-        self.tray.setToolTip("Apple Music 歌詞懸浮窗")
         self.tray.setContextMenu(self._build_menu())
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
+        self._update_tray_tip()
+
+        # Global shortcut Ctrl+Alt+Shift+L toggles the lock (Ctrl+Alt+L is QQ's lock shortcut).
+        self.hotkey_ok = False
+        self._hotkey_filter = None
+        if sys.platform == "win32":
+            self._hotkey_filter = _HotkeyFilter(self.toggle_lock)
+            QApplication.instance().installNativeEventFilter(self._hotkey_filter)
+            self.hotkey_ok = bool(ctypes.windll.user32.RegisterHotKey(
+                None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, ord("L")))
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -120,28 +251,60 @@ class LyricsOverlay(QWidget):
         self.top_timer.timeout.connect(self._reassert_top)
         self.top_timer.start(3000)
 
+        self.unlock_button = UnlockButton(self)
+        self._update_unlock_button()
+
         self.watcher.start()
+
+    # ---------- geometry helpers ----------
+    def _wanted_height(self) -> int:
+        return int(max(250 * self.font_scale, 250 * self.font_scale))
+
+    def _button_rects(self) -> dict[str, QRectF]:
+        size = 30.0
+        gap = 6.0
+        top = 8.0
+        names = ["power", "lock", "settings"]
+        total = len(names) * size + (len(names) - 1) * gap
+        x = self.width() - total - 10
+        rects = {}
+        for n in names:
+            rects[n] = QRectF(x, top, size, size)
+            x += size + gap
+        return rects
+
+    def _button_at(self, pos) -> str | None:
+        if not self._controls_visible():
+            return None
+        for name, r in self._button_rects().items():
+            if r.contains(pos):
+                return name
+        return None
+
+    def _controls_visible(self) -> bool:
+        return self._hover and not self.locked
 
     # ---------- menus ----------
     def _build_menu(self) -> QMenu:
         menu = QMenu()
-        self.act_lock = QAction("鎖定位置（不能拖動）", menu, checkable=True)
-        self.act_lock.setChecked(self.locked)
-        self.act_lock.toggled.connect(self.set_locked)
-        menu.addAction(self.act_lock)
+        act_on = QAction("顯示歌詞", menu, checkable=True)
+        act_on.setChecked(self.lyrics_on)
+        act_on.toggled.connect(self.set_lyrics_on)
+        menu.addAction(act_on)
 
-        self.act_click = QAction("滑鼠穿透（點擊會穿過歌詞窗）", menu, checkable=True)
-        self.act_click.setChecked(self.click_through)
-        self.act_click.toggled.connect(self.set_click_through)
-        menu.addAction(self.act_click)
+        lock_text = "解除鎖定" if self.locked else "鎖定（滑鼠穿透，防止誤觸）"
+        if self.hotkey_ok:
+            lock_text += f"\t{HOTKEY_TEXT}"
+        act_lock = QAction(lock_text, menu)
+        act_lock.triggered.connect(self.toggle_lock)
+        menu.addAction(act_lock)
 
+        menu.addAction("設定…（大小、顏色、背景透明度）", self.open_settings)
         menu.addSeparator()
+
         menu.addAction("歌詞提前 0.5 秒", lambda: self.adjust_offset(0.5))
         menu.addAction("歌詞延後 0.5 秒", lambda: self.adjust_offset(-0.5))
         menu.addAction("重設歌詞時間", lambda: self.adjust_offset(None))
-        menu.addSeparator()
-        menu.addAction("字放大", lambda: self.adjust_font(1.15))
-        menu.addAction("字縮小", lambda: self.adjust_font(1 / 1.15))
         menu.addSeparator()
         menu.addAction("移回螢幕底部中央", self.reset_position)
         menu.addSeparator()
@@ -149,25 +312,71 @@ class LyricsOverlay(QWidget):
         return menu
 
     def contextMenuEvent(self, event) -> None:
-        self._build_menu_popup(event.globalPos())
-
-    def _build_menu_popup(self, pos) -> None:
-        menu = self._build_menu()
-        menu.exec(pos)
+        if self.locked:
+            return
+        self._build_menu().exec(event.globalPos())
 
     def _on_tray_activated(self, reason) -> None:
         if reason == QSystemTrayIcon.Trigger:
-            self.show()
-            self.raise_()
+            self.open_settings()
+        elif reason == QSystemTrayIcon.DoubleClick:
+            self.set_lyrics_on(not self.lyrics_on)
+
+    def _update_tray_tip(self) -> None:
+        state = "已鎖定" if self.locked else "未鎖定"
+        on = "歌詞顯示中" if self.lyrics_on else "歌詞已關閉"
+        tip = f"Apple Music 歌詞懸浮窗（{state}，{on}）"
+        if self.hotkey_ok:
+            tip += f"\n{HOTKEY_TEXT}：鎖定／解除鎖定"
+        self.tray.setToolTip(tip)
 
     # ---------- actions ----------
+    def set_lyrics_on(self, value: bool) -> None:
+        self.lyrics_on = bool(value)
+        self._save()
+        self._update_tray_tip()
+        self._sync_dialog()
+        self.update()
+
+    def toggle_lock(self) -> None:
+        self.set_locked(not self.locked)
+
     def set_locked(self, value: bool) -> None:
         self.locked = bool(value)
-        self._save()
-
-    def set_click_through(self, value: bool) -> None:
-        self.click_through = bool(value)
         self._apply_click_through()
+        self._save()
+        self._update_tray_tip()
+        self._sync_dialog()
+        self._update_unlock_button()
+        self.update()
+        if self.locked:
+            how = "按懸浮窗右上角的「解鎖」按鈕"
+            if self.hotkey_ok:
+                how += f"、按 {HOTKEY_TEXT}"
+            how += "，或在系統匣圖示選單選「解除鎖定」。"
+            self.tray.showMessage("歌詞懸浮窗已鎖定", "其他地方的滑鼠操作不會影響懸浮窗。" + how,
+                                  make_icon(), 3000)
+
+    def _update_unlock_button(self) -> None:
+        btn = getattr(self, "unlock_button", None)
+        if btn is None:
+            return
+        if self.locked and self.isVisible():
+            btn.place()
+            btn.show()
+            btn.raise_()
+        else:
+            btn.hide()
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        if getattr(self, "unlock_button", None) is not None and self.locked:
+            self.unlock_button.place()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if getattr(self, "unlock_button", None) is not None and self.locked:
+            self.unlock_button.place()
 
     def _apply_click_through(self) -> None:
         if sys.platform != "win32":
@@ -177,21 +386,68 @@ class LyricsOverlay(QWidget):
         get_long = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
         set_long = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
         style = get_long(hwnd, GWL_EXSTYLE)
-        if self.click_through:
+        if self.locked:
             style |= WS_EX_TRANSPARENT | WS_EX_LAYERED
         else:
             style &= ~WS_EX_TRANSPARENT
         set_long(hwnd, GWL_EXSTYLE, style)
 
+    def set_font_scale(self, value: float) -> None:
+        """Change lyric text size only; the window size is independent."""
+        self.font_scale = min(3.0, max(0.5, float(value)))
+        self._last_drawn = None
+        self._save()
+        self.update()
+
+    def set_window_size(self, width: int | None = None, height: int | None = None) -> None:
+        """Change overlay window size only; lyric text size is independent."""
+        w = self.width() if width is None else int(width)
+        h = self.height() if height is None else int(height)
+        screen = QApplication.primaryScreen().availableGeometry()
+        w = max(220, min(w, screen.width()))
+        h = max(60, min(h, screen.height()))
+        self.resize(w, h)
+        self._keep_on_screen()
+        self._update_unlock_button()
+        self._last_drawn = None
+        self._save()
+        self.update()
+
+    def set_text_color(self, color: QColor) -> None:
+        if color.isValid():
+            self.text_color = QColor(color)
+            self._save()
+            self.update()
+
+    def set_bg_opacity(self, value: int) -> None:
+        self.bg_opacity = min(100, max(0, int(value)))
+        self._save()
+        self.update()
+
+    def set_bg_color(self, color: QColor) -> None:
+        if color.isValid():
+            self.bg_color = QColor(color)
+            self._save()
+            self.update()
+
     def adjust_offset(self, delta: float | None) -> None:
         self.offset = 0.0 if delta is None else round(self.offset + delta, 2)
         self._save()
+        self._sync_dialog()
 
     def adjust_font(self, factor: float) -> None:
-        self.font_scale = min(2.5, max(0.6, self.font_scale * factor))
-        self.resize(self.width(), int(250 * self.font_scale))
-        self._keep_on_screen()
+        self.set_font_scale(self.font_scale * factor)
+        self._sync_dialog()
+
+    def reset_defaults(self) -> None:
+        self.text_color = QColor(DEFAULTS["text_color"])
+        self.bg_opacity = DEFAULTS["bg_opacity"]
+        self.bg_color = QColor(DEFAULTS["bg_color"])
+        self.offset = 0.0
+        self.set_font_scale(DEFAULTS["font_scale"])
+        self.set_window_size(self.default_width, 250)
         self._save()
+        self._sync_dialog()
         self.update()
 
     def reset_position(self) -> None:
@@ -200,16 +456,39 @@ class LyricsOverlay(QWidget):
                   screen.y() + screen.height() - self.height() - 60)
         self._save()
 
+    def open_settings(self) -> None:
+        if self.settings_dialog is None:
+            self.settings_dialog = SettingsDialog(self)
+        self._sync_dialog()
+        self.settings_dialog.show()
+        self.settings_dialog.raise_()
+        self.settings_dialog.activateWindow()
+
+    def _sync_dialog(self) -> None:
+        if self.settings_dialog is not None:
+            self.settings_dialog.sync_from_overlay()
+
     def quit(self) -> None:
         self._save()
         self.watcher.stop()
+        if sys.platform == "win32" and self.hotkey_ok:
+            ctypes.windll.user32.UnregisterHotKey(None, HOTKEY_ID)
         self.tray.hide()
+        self.unlock_button.hide()
         QApplication.quit()
 
     def _save(self) -> None:
         self.settings.update({
-            "x": self.x(), "y": self.y(), "locked": self.locked,
-            "offset": self.offset, "font_scale": round(self.font_scale, 3),
+            "x": self.x(), "y": self.y(),
+            "locked": self.locked,
+            "lyrics_on": self.lyrics_on,
+            "offset": self.offset,
+            "font_scale": round(self.font_scale, 3),
+            "win_width": self.width(),
+            "win_height": self.height(),
+            "text_color": self.text_color.name(),
+            "bg_opacity": self.bg_opacity,
+            "bg_color": self.bg_color.name(),
         })
         save_settings(self.settings)
 
@@ -222,13 +501,29 @@ class LyricsOverlay(QWidget):
                   screen.y() + screen.height() - self.height() - 60)
 
     def _reassert_top(self) -> None:
-        # Some apps steal the top; quietly put the overlay back on top without focusing it.
         if self.isVisible():
             self.raise_()
+            if self.locked and self.unlock_button.isVisible():
+                self.unlock_button.raise_()
 
-    # ---------- mouse drag ----------
+    # ---------- mouse ----------
+    def enterEvent(self, event) -> None:
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, event) -> None:
+        self._hover = False
+        self.update()
+
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and not self.locked:
+        if self.locked:
+            return
+        if event.button() == Qt.LeftButton:
+            btn = self._button_at(event.position())
+            if btn:
+                self._pressed_button = btn
+                event.accept()
+                return
             self._drag_start = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
 
@@ -238,6 +533,17 @@ class LyricsOverlay(QWidget):
             event.accept()
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._pressed_button is not None:
+            btn = self._pressed_button
+            self._pressed_button = None
+            if self._button_at(event.position()) == btn:
+                if btn == "power":
+                    self.set_lyrics_on(not self.lyrics_on)
+                elif btn == "lock":
+                    self.set_locked(True)
+                elif btn == "settings":
+                    self.open_settings()
+            return
         if self._drag_start is not None:
             self._drag_start = None
             self._save()
@@ -263,6 +569,14 @@ class LyricsOverlay(QWidget):
 
     # ---------- main update loop ----------
     def tick(self) -> None:
+        # Keep hover state correct even if enter/leave events were missed.
+        if not self.locked and self.isVisible():
+            from PySide6.QtGui import QCursor
+            inside = self.frameGeometry().contains(QCursor.pos())
+            if inside != self._hover and self._drag_start is None:
+                self._hover = inside
+                self.update()
+
         snap = self.watcher.snapshot()
         header = ""
         rows: list[tuple[str, str]]
@@ -276,7 +590,6 @@ class LyricsOverlay(QWidget):
         else:
             key = (snap.title, snap.artist, int(round(snap.duration)))
             if key != self.song_key:
-                # Debounce: Apple Music sometimes reports a new title a moment before duration settles.
                 if self._candidate_key != key:
                     self._candidate_key = key
                     self._pending_since = time.time()
@@ -298,7 +611,7 @@ class LyricsOverlay(QWidget):
                 rows = [(snap.title, "current"), ("♪ 純音樂 ♪", "side")]
             elif self.lyrics.has_synced:
                 rows = self._synced_rows(snap)
-                header = ""  # keep the view clean while lyrics are showing
+                header = ""
             elif any(p.strip() for p in self.lyrics.plain):
                 plain = [p for p in self.lyrics.plain if p.strip()]
                 rows = [(snap.title + "（無時間軸歌詞）", "dim")]
@@ -325,18 +638,10 @@ class LyricsOverlay(QWidget):
                 return lines[i][1] or "♪"
             return ""
 
-        rows: list[tuple[str, str]] = []
         if idx < 0:
-            rows.append(("", "side"))
-            rows.append(("♪", "current"))
-            rows.append((text(0), "side"))
-            rows.append((text(1), "faint"))
-        else:
-            rows.append((text(idx - 1), "side"))
-            rows.append((text(idx), "current"))
-            rows.append((text(idx + 1), "side"))
-            rows.append((text(idx + 2), "faint"))
-        return rows
+            return [("", "side"), ("♪", "current"), (text(0), "side"), (text(1), "faint")]
+        return [(text(idx - 1), "side"), (text(idx), "current"),
+                (text(idx + 1), "side"), (text(idx + 2), "faint")]
 
     # ---------- painting ----------
     def _font(self, role: str) -> QFont:
@@ -349,17 +654,16 @@ class LyricsOverlay(QWidget):
         f.setBold(role in ("current", "message"))
         return f
 
-    @staticmethod
-    def _colors(role: str) -> tuple[QColor, QColor]:
-        fill = {
-            "current": QColor(255, 255, 255, 255),
-            "message": QColor(255, 255, 255, 245),
-            "side": QColor(235, 235, 235, 175),
-            "faint": QColor(225, 225, 225, 115),
-            "dim": QColor(225, 225, 225, 150),
-            "header": QColor(200, 230, 255, 190),
-        }.get(role, QColor(255, 255, 255))
-        outline = QColor(0, 0, 0, 220 if role in ("current", "message") else 160)
+    def _colors(self, role: str) -> tuple[QColor, QColor]:
+        alpha = {"current": 255, "message": 245, "side": 175, "faint": 115,
+                 "dim": 150, "header": 190}.get(role, 255)
+        fill = QColor(self.text_color)
+        fill.setAlpha(alpha)
+        lum = 0.299 * fill.red() + 0.587 * fill.green() + 0.114 * fill.blue()
+        if lum > 140:
+            outline = QColor(0, 0, 0, 220 if role in ("current", "message") else 160)
+        else:
+            outline = QColor(255, 255, 255, 220 if role in ("current", "message") else 170)
         return fill, outline
 
     def _wrap(self, text: str, font: QFont, max_width: int, max_lines: int = 2) -> list[str]:
@@ -368,7 +672,6 @@ class LyricsOverlay(QWidget):
         fm = QFontMetrics(font)
         if fm.horizontalAdvance(text) <= max_width:
             return [text]
-        # Wrap by words when possible, otherwise by characters (CJK).
         units = text.split(" ") if " " in text else list(text)
         joiner = " " if " " in text else ""
         lines, cur = [], ""
@@ -403,40 +706,88 @@ class LyricsOverlay(QWidget):
         p.drawPath(path)
         p.fillPath(path, fill)
 
+    def _draw_controls(self, p: QPainter) -> None:
+        rects = self._button_rects()
+        for name, r in rects.items():
+            p.setPen(QPen(QColor(255, 255, 255, 90), 1))
+            p.setBrush(QColor(20, 20, 20, 200))
+            p.drawEllipse(r)
+            pen = QPen(QColor(255, 255, 255, 235), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            cx, cy = r.center().x(), r.center().y()
+            if name == "power":
+                if self.lyrics_on:
+                    p.drawArc(QRectF(cx - 7, cy - 7, 14, 14), 120 * 16, 300 * 16)
+                else:
+                    p.setPen(QPen(QColor(255, 120, 120, 240), 2.2, Qt.SolidLine, Qt.RoundCap))
+                    p.drawArc(QRectF(cx - 7, cy - 7, 14, 14), 120 * 16, 300 * 16)
+                p.drawLine(QPoint(int(cx), int(cy - 9)), QPoint(int(cx), int(cy - 1)))
+            elif name == "lock":
+                p.drawRoundedRect(QRectF(cx - 6, cy - 1, 12, 9), 2, 2)
+                p.drawArc(QRectF(cx - 4, cy - 8, 8, 10), 0, 180 * 16)
+            elif name == "settings":
+                p.drawEllipse(QRectF(cx - 4, cy - 4, 8, 8))
+                for i in range(8):
+                    import math
+                    a = i * math.pi / 4
+                    p.drawLine(QPoint(int(cx + 6 * math.cos(a)), int(cy + 6 * math.sin(a))),
+                               QPoint(int(cx + 8.5 * math.cos(a)), int(cy + 8.5 * math.sin(a))))
+
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
+        p.setClipRect(self.rect())
 
-        # Very faint background so the window can be found and dragged; invisible otherwise.
-        if not self.click_through:
+        show_lyrics = self.lyrics_on
+        hover_hint = self._controls_visible()
+
+        # Background panel.
+        alpha = int(round(self.bg_opacity * 255 / 100)) if show_lyrics else 0
+        if hover_hint and show_lyrics:
+            alpha = max(alpha, 36)  # faint hint so the hover area is visible
+        if not show_lyrics and hover_hint:
+            alpha = 60  # when off, hovering shows a faint panel with the switch
+        if alpha > 0:
+            c = QColor(self.bg_color)
+            c.setAlpha(alpha)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, 28))
-            p.drawRoundedRect(QRectF(self.rect()), 18, 18)
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 18, 18)
 
-        margin = 24
-        max_width = self.width() - margin * 2
-        blocks: list[tuple[str, str]] = []
-        if self.header:
-            blocks.append((self.header, "header"))
-        for text, role in self.rows:
-            max_lines = 2 if role == "current" else 1
-            for piece in self._wrap(text, self._font(role), max_width, max_lines):
-                blocks.append((piece, role))
+        if show_lyrics:
+            margin = 24
+            max_width = self.width() - margin * 2
+            blocks: list[tuple[str, str]] = []
+            if self.header:
+                blocks.append((self.header, "header"))
+            for text, role in self.rows:
+                max_lines = 2 if role == "current" else 1
+                for piece in self._wrap(text, self._font(role), max_width, max_lines):
+                    blocks.append((piece, role))
 
-        heights = [QFontMetrics(self._font(role)).height() * 1.12 for _, role in blocks]
-        total = sum(heights)
-        y = max(6.0, (self.height() - total) / 2)
-        for (text, role), h in zip(blocks, heights):
-            self._draw_text(p, QRectF(margin, y, max_width, h), text, role)
-            y += h
+            heights = [QFontMetrics(self._font(role)).height() * 1.12 for _, role in blocks]
+            total = sum(heights)
+            y = max(6.0, (self.height() - total) / 2)
+            for (text, role), h in zip(blocks, heights):
+                self._draw_text(p, QRectF(margin, y, max_width, h), text, role)
+                y += h
+        elif hover_hint:
+            self._draw_text(p, QRectF(24, self.height() / 2 - 16, self.width() - 48, 32),
+                            "歌詞已關閉，按右上角的開關重新開啟", "dim")
+
+        if hover_hint:
+            self._draw_controls(p)
         p.end()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._apply_click_through()
+        self._update_unlock_button()
 
     def closeEvent(self, event) -> None:
         self._save()
+        self.unlock_button.hide()
         self.watcher.stop()
         super().closeEvent(event)
