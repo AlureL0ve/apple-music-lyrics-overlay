@@ -727,6 +727,7 @@ class LyricsOverlay(QWidget):
         self.settings_dialog.show()
         self.settings_dialog.raise_()
         self.settings_dialog.activateWindow()
+        self.settings_dialog.setFocus(Qt.OtherFocusReason)
 
     def _sync_dialog(self) -> None:
         if self.settings_dialog is not None:

@@ -212,6 +212,16 @@ class SettingsDialog(QDialog):
 
         self.retranslate()
         self.sync_from_overlay()
+        # No control focused or shown as the default button when the window opens.
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)
+            b.setDefault(False)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.setFocus(Qt.OtherFocusReason)
 
     def retranslate(self) -> None:
         lang = self.overlay.language
