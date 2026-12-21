@@ -14,7 +14,7 @@ Project page: <https://github.com/Alurel0ve/apple-music-lyrics-overlay>
 - For songs that only have lyrics without timing: shows "album name, artist, no timeline" and does not show the lyric text.
 - For tracks with no lyrics, including instrumental tracks: shows "album name, artist, no lyrics".
 - The album name comes from the artist field reported by Apple Music, which uses the format "artist — album". If there is no album name, the first line shows the song title instead.
-- Optional: a centred line below the lyrics in the form "album-title-artist". A missing item is left out together with its hyphen. When a song has no synced lyrics, this line appears above the "no timeline" or "no lyrics" message.
+- Optional: a centred line below the lyrics in the form "album-title-artist". A missing item is left out together with its hyphen. When a song has no synced lyrics, this line replaces the usual album and artist lines and appears above the "no timeline" or "no lyrics" message.
 - Lyric files are stored in the `cache/lyrics/` folder inside the project and are **not uploaded to Git**. These lyric files are cleared when the program starts and when it closes. Settings are kept. The cache stays inside the project.
 - Drag the window with the left mouse button. Its position is remembered. If the remembered position is off-screen, for example after changing monitors, the default position is used.
 - Optional: while dragging, the window snaps to a screen edge or to a centre line of the screen, based on the mouse position. Snapping has a short animation of about 0.15 seconds. The snap strength can be set from 1 to 32 px, and the default is 8 px.
@@ -112,9 +112,9 @@ D:\anaconda\python.exe -m pip install -r requirements.txt
 
 ## Running
 
-### Method 1: double-click the shortcut "歌詞懸浮窗"
+### Method 1: double-click the shortcut "Lyrics Overlay"
 
-Double-click `歌詞懸浮窗.lnk` in the project folder to start the overlay, without opening a black command window. Like `run.bat`, it starts pythonw from the project folder.
+Double-click `Lyrics Overlay.lnk` in the project folder to start the overlay, without opening a black command window. Like `run.bat`, it starts pythonw from the project folder.
 
 ### Method 2: double-click `run.bat`
 
@@ -141,7 +141,8 @@ If the overlay is already running, starting it again only shows a message and do
 apple-music-lyrics-overlay/
 ├─ main.py                    # Entry point used by the Run button in VS Code
 ├─ run.bat                    # Double-click to start, without showing a command window
-├─ 歌詞懸浮窗.lnk              # Shortcut to double-click to start, without showing a command window
+├─ Lyrics Overlay.lnk              # Shortcut to double-click to start, without showing a command window
+├─ lyrics_overlay.ico         # Icon used by the shortcut
 ├─ requirements.txt
 ├─ README.md                  # Traditional Chinese documentation
 ├─ README.en.md               # English documentation
