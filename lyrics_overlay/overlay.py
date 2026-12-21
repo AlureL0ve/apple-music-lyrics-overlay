@@ -117,19 +117,38 @@ class _HotkeyFilter(QAbstractNativeEventFilter):
 
 
 ICON_SIZE = 18.0      # thin-line icons, B2 「幾何線條」 + B3 eye
-ICON_STROKE = 1.5
-ICON_DRAW_SCALE = 0.9  # icons drawn 10% smaller
-EDGE_GAP_RIGHT = 7.2   # gap from the right edge to the button click area (was 6, +20%)
-EDGE_GAP_TOP = 6.0     # was 5, +20%
-EDGE_GAP_BOTTOM = 6.0  # was 5, +20%
+ICON_STROKE = 2.0          # a bit thicker than before (1.5)
+ICON_OUTLINE_EXTRA = 1.2   # dark outline extends this much beyond the white stroke
+ICON_OUTLINE_ALPHA = 120   # subtle dark outline
+ICON_DRAW_SCALE = 0.81  # icons drawn 10% smaller, then another 10%
+EDGE_GAP_RIGHT = 10.8  # gap from the right edge to the button click area (6 -> 7.2 -> 10.8)
+EDGE_GAP_TOP = 9.0     # 5 -> 6 -> 9
+EDGE_GAP_BOTTOM = 9.0  # 5 -> 6 -> 9
 
 
 def _icon_pen(alpha: int = 235) -> QPen:
     return QPen(QColor(255, 255, 255, alpha), ICON_STROKE, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
 
 
-def draw_icon(p: QPainter, name: str, cx: float, cy: float, alpha: int = 235,
+def draw_icon(p: QPainter, name: str, cx: float, cy: float, alpha: int = 255,
               lyrics_on: bool = True) -> None:
+    """Draw a small rounded white icon centred at (cx, cy).
+
+    Fully opaque white strokes, a bit thicker than before, with a subtle dark
+    outline so the icon stays visible on light backgrounds.
+    """
+    p.save()
+    outline_alpha = int(ICON_OUTLINE_ALPHA * min(255, max(0, alpha)) / 255)
+    p.setOpacity(1.0)
+    _draw_icon_lines(p, name, cx, cy, outline_alpha, lyrics_on,
+                     QPen(QColor(0, 0, 0, outline_alpha), ICON_STROKE + ICON_OUTLINE_EXTRA,
+                          Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    _draw_icon_lines(p, name, cx, cy, alpha, lyrics_on, _icon_pen(255))
+    p.restore()
+
+
+def _draw_icon_lines(p: QPainter, name: str, cx: float, cy: float, alpha: int = 255,
+                     lyrics_on: bool = True, pen: QPen | None = None) -> None:
     """Draw a small thin-line white icon centred at (cx, cy), about 18 px.
 
     Theme B2 「幾何線條」 (square lock, three-line settings, thin ×), with the
@@ -139,15 +158,13 @@ def draw_icon(p: QPainter, name: str, cx: float, cy: float, alpha: int = 235,
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     p.setBrush(Qt.NoBrush)
-    p.setPen(_icon_pen(alpha))
+    p.setPen(pen if pen is not None else _icon_pen(alpha))
     # Draw 10% smaller around the same centre (stroke scales too).
     p.translate(cx, cy)
     p.scale(ICON_DRAW_SCALE, ICON_DRAW_SCALE)
     p.translate(-cx, -cy)
     if name == "power":
         # B3 eye: almond outline from two arcs, small circle pupil.
-        if not lyrics_on:
-            p.setPen(_icon_pen(int(alpha * 0.75)))
         lower = QRectF(cx - r * 0.8, cy - r * 0.55, r * 1.6, r * 1.3)
         upper = QRectF(cx - r * 0.8, cy - r * 0.75, r * 1.6, r * 1.3)
         p.drawArc(lower, 200 * 16, 140 * 16)
@@ -872,6 +889,21 @@ class LyricsOverlay(QWidget):
             self.raise_()
             if self.locked and self.unlock_button.isVisible():
                 self.unlock_button.raise_()
+            self._keep_settings_above()
+
+    def _keep_settings_above(self) -> None:
+        """The settings window (and any colour dialog it opens) stays above the overlay."""
+        dlg = getattr(self, "settings_dialog", None)
+        if dlg is None or not dlg.isVisible():
+            return
+        dlg.raise_()
+        for child in dlg.findChildren(QWidget):
+            if child.isWindow() and child.isVisible():
+                child.raise_()
+        for top in QApplication.topLevelWidgets():
+            if top is not dlg and top.isVisible() and top.windowModality() != Qt.NonModal and top.parentWidget() is not None:
+                if top.window() is not self and top.window() is not self.unlock_button:
+                    top.raise_()
 
     # ---------- mouse ----------
     def enterEvent(self, event) -> None:
