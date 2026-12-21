@@ -101,6 +101,58 @@ class _HotkeyFilter(QAbstractNativeEventFilter):
         return False, 0
 
 
+ICON_SIZE = 18.0      # thin-line icons, style A 「極簡線條」
+ICON_STROKE = 1.5
+
+
+def _icon_pen(alpha: int = 235) -> QPen:
+    return QPen(QColor(255, 255, 255, alpha), ICON_STROKE, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+
+
+def draw_icon(p: QPainter, name: str, cx: float, cy: float, alpha: int = 235,
+              lyrics_on: bool = True) -> None:
+    """Draw a small thin-line white icon centred at (cx, cy), about 18 px."""
+    import math
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(_icon_pen(alpha))
+    if name == "power":
+        if not lyrics_on:
+            p.setPen(_icon_pen(int(alpha * 0.55)))
+        p.drawArc(QRectF(cx - 6.5, cy - 6.0, 13, 13), 125 * 16, 290 * 16)
+        p.drawLine(QPoint(int(round(cx)), int(round(cy - 8.5))), QPoint(int(round(cx)), int(round(cy - 0.5))))
+    elif name == "lock":
+        p.drawRoundedRect(QRectF(cx - 6, cy - 1, 12, 8.5), 1.8, 1.8)
+        p.drawArc(QRectF(cx - 3.8, cy - 8, 7.6, 9), 0, 180 * 16)
+    elif name == "unlock":
+        # Open padlock: shackle swung open to the right.
+        p.drawRoundedRect(QRectF(cx - 6, cy - 1, 12, 8.5), 1.8, 1.8)
+        path = QPainterPath()
+        path.moveTo(cx - 3.2, cy - 1)
+        path.lineTo(cx - 3.2, cy - 4.5)
+        path.arcTo(QRectF(cx - 3.2, cy - 8.3, 7.6, 7.6), 180, -200)
+        p.drawPath(path)
+    elif name == "settings":
+        teeth = QPainterPath()
+        pts = []
+        for i in range(8):
+            a0 = i * math.pi / 4 - math.pi / 2
+            for da, r in ((-0.20, 5.3), (-0.12, 7.6), (0.12, 7.6), (0.20, 5.3)):
+                pts.append((cx + r * math.cos(a0 + da), cy + r * math.sin(a0 + da)))
+        teeth.moveTo(*pts[0])
+        for pt in pts[1:]:
+            teeth.lineTo(*pt)
+        teeth.closeSubpath()
+        p.drawPath(teeth)
+        p.drawEllipse(QRectF(cx - 2.6, cy - 2.6, 5.2, 5.2))
+    elif name == "close":
+        d = 5.5
+        p.drawLine(QPoint(int(round(cx - d)), int(round(cy - d))), QPoint(int(round(cx + d)), int(round(cy + d))))
+        p.drawLine(QPoint(int(round(cx + d)), int(round(cy - d))), QPoint(int(round(cx - d)), int(round(cy + d))))
+    p.restore()
+
+
 class UnlockButton(QWidget):
     """Small separate always-on-top window shown while the overlay is locked.
 
@@ -117,37 +169,24 @@ class UnlockButton(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setFixedSize(74, 30)
+        self.setFixedSize(30, 30)
         self.setToolTip("按一下解除鎖定")
         self.setCursor(Qt.PointingHandCursor)
         self._pressed = False
 
     def place(self) -> None:
         o = self.overlay
-        self.move(o.x() + o.width() - self.width() - 10, o.y() + 8)
+        # Same spot as the (hidden) lock / close area at the top right.
+        self.move(o.x() + o.width() - self.width() - 8, o.y() + 3)
 
     def paintEvent(self, event) -> None:
+        # Style A: only a small thin-line open-lock icon, no background, no text.
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        p.setPen(QPen(QColor(255, 255, 255, 140), 1))
-        p.setBrush(QColor(25, 25, 25, 215 if not self._pressed else 245))
-        p.drawRoundedRect(r, 14, 14)
-        pen = QPen(QColor(255, 220, 120), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(QRectF(10, 14, 12, 9), 2, 2)
-        path = QPainterPath()
-        path.moveTo(13, 14)
-        path.lineTo(13, 10)
-        path.arcTo(QRectF(13, 5, 8, 9), 180, -180)
-        p.drawPath(path)
-        f = QFont("Microsoft JhengHei UI")
-        f.setPixelSize(14)
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(QColor(255, 255, 255))
-        p.drawText(QRectF(26, 0, 46, 30), Qt.AlignCenter, "解鎖")
+        # Nearly invisible fill (alpha 1) so the whole icon area can be clicked,
+        # even where no line is drawn. It does not look like a background.
+        p.fillRect(self.rect(), QColor(0, 0, 0, 1))
+        draw_icon(p, "unlock", self.width() / 2, self.height() / 2,
+                  255 if self.underMouse() or self._pressed else 225)
         p.end()
 
     def mousePressEvent(self, event) -> None:
@@ -163,6 +202,12 @@ class UnlockButton(QWidget):
             if self.rect().contains(event.position().toPoint()):
                 self.overlay.set_locked(False)
             event.accept()
+
+
+def btn_rect_hidden(btn: QWidget):
+    """Geometry the unlock button would have if it were visible."""
+    from PySide6.QtCore import QRect
+    return QRect(btn.pos(), btn.size())
 
 
 class LyricsOverlay(QWidget):
@@ -209,6 +254,11 @@ class LyricsOverlay(QWidget):
         self._drag_start: QPoint | None = None
         self._hover = False
         self._pressed_button: str | None = None
+        # Locked-state unlock icon: hidden unless the mouse is inside the overlay
+        # and moving toward it.
+        self._unlock_visible = False
+        self._unlock_last_toward = 0.0
+        self._last_cursor: QPoint | None = None
 
         # What to draw: a header and a list of (text, role) rows.
         self.header = ""
@@ -245,7 +295,7 @@ class LyricsOverlay(QWidget):
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
-        self.timer.start(100)
+        self.timer.start(60)
 
         self.top_timer = QTimer(self)
         self.top_timer.timeout.connect(self._reassert_top)
@@ -261,12 +311,12 @@ class LyricsOverlay(QWidget):
         return int(max(250 * self.font_scale, 250 * self.font_scale))
 
     def _button_rects(self) -> dict[str, QRectF]:
-        size = 30.0
-        gap = 6.0
-        top = 8.0
-        names = ["power", "lock", "settings"]
+        size = 26.0   # click area; the drawn icon is about 18 px
+        gap = 2.0
+        top = 5.0
+        names = ["power", "lock", "settings", "close"]
         total = len(names) * size + (len(names) - 1) * gap
-        x = self.width() - total - 10
+        x = self.width() - total - 6
         rects = {}
         for n in names:
             rects[n] = QRectF(x, top, size, size)
@@ -350,7 +400,7 @@ class LyricsOverlay(QWidget):
         self._update_unlock_button()
         self.update()
         if self.locked:
-            how = "按懸浮窗右上角的「解鎖」按鈕"
+            how = "把滑鼠移到懸浮窗上並往右上角移動，會出現開鎖圖示，按一下即可解除鎖定"
             if self.hotkey_ok:
                 how += f"、按 {HOTKEY_TEXT}"
             how += "，或在系統匣圖示選單選「解除鎖定」。"
@@ -363,10 +413,60 @@ class LyricsOverlay(QWidget):
             return
         if self.locked and self.isVisible():
             btn.place()
+            self._track_unlock_button()
+        else:
+            self._unlock_visible = False
+            btn.hide()
+
+    def _set_unlock_visible(self, visible: bool) -> None:
+        btn = self.unlock_button
+        if visible == self._unlock_visible and btn.isVisible() == visible:
+            return
+        self._unlock_visible = visible
+        if visible:
+            btn.place()
             btn.show()
             btn.raise_()
         else:
             btn.hide()
+
+    def _track_unlock_button(self) -> None:
+        """Show the unlock icon only while the mouse is over the overlay and moving toward it."""
+        from PySide6.QtGui import QCursor
+        pos = QCursor.pos()
+        prev = self._last_cursor
+        self._last_cursor = pos
+        now = time.monotonic()
+        overlay_rect = self.frameGeometry()
+        btn = self.unlock_button
+        btn_rect = btn.frameGeometry() if btn.isVisible() else btn_rect_hidden(btn)
+        inside = overlay_rect.contains(pos)
+        over_button = btn.isVisible() and btn_rect.adjusted(-3, -3, 3, 3).contains(pos)
+        if over_button:
+            # Keep it while the mouse is on it so it can be clicked.
+            self._unlock_last_toward = now
+            self._set_unlock_visible(True)
+            return
+        if not inside:
+            self._set_unlock_visible(False)
+            return
+        if prev is not None and prev != pos:
+            mx, my = pos.x() - prev.x(), pos.y() - prev.y()
+            c = btn_rect.center()
+            tx, ty = c.x() - prev.x(), c.y() - prev.y()
+            dist = (mx * mx + my * my) ** 0.5
+            tlen = (tx * tx + ty * ty) ** 0.5
+            if dist >= 2 and tlen > 0 and (mx * tx + my * ty) / (dist * tlen) > 0.5:
+                self._unlock_last_toward = now
+                self._set_unlock_visible(True)
+                return
+            if dist >= 2:
+                # Moving, but not toward the icon: hide.
+                self._set_unlock_visible(False)
+                return
+        # Mouse stopped: keep it briefly after the last move toward it, then hide.
+        if self._unlock_visible and now - self._unlock_last_toward > 1.5:
+            self._set_unlock_visible(False)
 
     def moveEvent(self, event) -> None:
         super().moveEvent(event)
@@ -543,6 +643,8 @@ class LyricsOverlay(QWidget):
                     self.set_locked(True)
                 elif btn == "settings":
                     self.open_settings()
+                elif btn == "close":
+                    self.quit()
             return
         if self._drag_start is not None:
             self._drag_start = None
@@ -569,6 +671,8 @@ class LyricsOverlay(QWidget):
 
     # ---------- main update loop ----------
     def tick(self) -> None:
+        if self.locked and self.isVisible():
+            self._track_unlock_button()
         # Keep hover state correct even if enter/leave events were missed.
         if not self.locked and self.isVisible():
             from PySide6.QtGui import QCursor
@@ -725,32 +829,14 @@ class LyricsOverlay(QWidget):
         p.fillPath(path, fill)
 
     def _draw_controls(self, p: QPainter) -> None:
-        rects = self._button_rects()
-        for name, r in rects.items():
-            p.setPen(QPen(QColor(255, 255, 255, 90), 1))
-            p.setBrush(QColor(20, 20, 20, 200))
-            p.drawEllipse(r)
-            pen = QPen(QColor(255, 255, 255, 235), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            p.setPen(pen)
-            p.setBrush(Qt.NoBrush)
-            cx, cy = r.center().x(), r.center().y()
-            if name == "power":
-                if self.lyrics_on:
-                    p.drawArc(QRectF(cx - 7, cy - 7, 14, 14), 120 * 16, 300 * 16)
-                else:
-                    p.setPen(QPen(QColor(255, 120, 120, 240), 2.2, Qt.SolidLine, Qt.RoundCap))
-                    p.drawArc(QRectF(cx - 7, cy - 7, 14, 14), 120 * 16, 300 * 16)
-                p.drawLine(QPoint(int(cx), int(cy - 9)), QPoint(int(cx), int(cy - 1)))
-            elif name == "lock":
-                p.drawRoundedRect(QRectF(cx - 6, cy - 1, 12, 9), 2, 2)
-                p.drawArc(QRectF(cx - 4, cy - 8, 8, 10), 0, 180 * 16)
-            elif name == "settings":
-                p.drawEllipse(QRectF(cx - 4, cy - 4, 8, 8))
-                for i in range(8):
-                    import math
-                    a = i * math.pi / 4
-                    p.drawLine(QPoint(int(cx + 6 * math.cos(a)), int(cy + 6 * math.sin(a))),
-                               QPoint(int(cx + 8.5 * math.cos(a)), int(cy + 8.5 * math.sin(a))))
+        # Style A 「極簡線條」: small thin-line white icons, no backgrounds or circles.
+        from PySide6.QtGui import QCursor
+        hovered = self._button_at(self.mapFromGlobal(QCursor.pos()))
+        for name, r in self._button_rects().items():
+            alpha = 255 if hovered == name else 215
+            if self._pressed_button == name:
+                alpha = 160
+            draw_icon(p, name, r.center().x(), r.center().y(), alpha, self.lyrics_on)
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
