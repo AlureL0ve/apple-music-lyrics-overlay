@@ -1,10 +1,12 @@
 """Secondary settings window: lyric size, colours, background opacity, lock, on/off."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QValidator
+import sys
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QValidator, QKeySequence
 from PySide6.QtWidgets import (
-    QLineEdit,
+    QLineEdit, QScrollArea, QFrame, QMessageBox, QKeySequenceEdit,
     QCheckBox, QColorDialog, QDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QComboBox, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
@@ -51,7 +53,21 @@ class SettingsDialog(QDialog):
         self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.setMinimumWidth(380)
 
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        content = QWidget()
+        self._content = content
+        root = QVBoxLayout(content)
+        outer.addWidget(self.scroll)
+        self.scroll.setWidget(content)
+        # The settings window can be made shorter; the content then scrolls.
+        self.setMinimumHeight(160)
+        self._height_restored = False
+        self._user_resized = False
 
         # --- display on/off and lock ---
         state_box = QGroupBox()
@@ -87,6 +103,23 @@ class SettingsDialog(QDialog):
         lang_row.addWidget(self.cmb_lang)
         lang_row.addStretch(1)
         state_layout.addLayout(lang_row)
+        hk_row = QHBoxLayout()
+        self.lbl_hotkey = QLabel()
+        hk_row.addWidget(self.lbl_hotkey)
+        self.edit_hotkey = QKeySequenceEdit()
+        self.edit_hotkey.setMaximumSequenceLength(1)
+        self.edit_hotkey.setMinimumWidth(170)
+        self.edit_hotkey.editingFinished.connect(self._hotkey_edited)
+        hk_row.addWidget(self.edit_hotkey)
+        self.b_hotkey_clear = QPushButton()
+        self.b_hotkey_clear.clicked.connect(self._hotkey_clear)
+        hk_row.addWidget(self.b_hotkey_clear)
+        hk_row.addStretch(1)
+        state_layout.addLayout(hk_row)
+        self.lbl_hotkey_msg = QLabel()
+        self.lbl_hotkey_msg.setWordWrap(True)
+        self.lbl_hotkey_msg.hide()
+        state_layout.addWidget(self.lbl_hotkey_msg)
         self.lock_hint = QLabel()
         self.lock_hint.setWordWrap(True)
         state_layout.addWidget(self.lock_hint)
@@ -146,10 +179,9 @@ class SettingsDialog(QDialog):
             color_row.addWidget(b)
         color_row.addStretch(1)
         grid.addLayout(color_row, 1, 1, 1, 2)
-        # Outline on/off, inside the lyric colour area next to the colour choices.
-        self.chk_outline = QCheckBox()
-        self.chk_outline.toggled.connect(self._outline_toggle)
-        grid.addWidget(self.chk_outline, 2, 1, 1, 2)
+        self.chk_album_artist = QCheckBox()
+        self.chk_album_artist.toggled.connect(self._album_artist_toggle)
+        grid.addWidget(self.chk_album_artist, 2, 0, 1, 3)
         root.addWidget(look_box)
         root.addWidget(win_box)
 
@@ -211,6 +243,17 @@ class SettingsDialog(QDialog):
         bottom.addWidget(b_close)
         root.addLayout(bottom)
 
+        # --- open folders in File Explorer ---
+        folders = QHBoxLayout()
+        self.b_open_root = QPushButton()
+        self.b_open_root.clicked.connect(lambda: self._open_folder(False))
+        self.b_open_cache = QPushButton()
+        self.b_open_cache.clicked.connect(lambda: self._open_folder(True))
+        folders.addWidget(self.b_open_root)
+        folders.addWidget(self.b_open_cache)
+        folders.addStretch(1)
+        root.addLayout(folders)
+
         note = QLabel()
         self.note_saved = note
         root.addWidget(note)
@@ -253,9 +296,6 @@ class SettingsDialog(QDialog):
         menu.deleteLater()
 
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self.setFocus(Qt.OtherFocusReason)
 
     def retranslate(self) -> None:
         lang = self.overlay.language
@@ -269,6 +309,10 @@ class SettingsDialog(QDialog):
         for i in range(self.cmb_pos.count()):
             self.cmb_pos.setItemText(i, t("pos_" + str(self.cmb_pos.itemData(i))))
         self.lbl_lang.setText(t("lbl_language"))
+        self.lbl_hotkey.setText(t("lbl_hotkey"))
+        self.b_hotkey_clear.setText(t("btn_hotkey_clear"))
+        self.edit_hotkey.setToolTip(t("tip_hotkey"))
+        self.chk_album_artist.setText(t("chk_album_artist"))
         self.chk_follow.setText(t("chk_follow"))
         self.grp_look.setTitle(t("grp_look"))
         self.lbl_lyric_size.setText(t("lbl_lyric_size"))
@@ -280,7 +324,6 @@ class SettingsDialog(QDialog):
         self.btn_color.setText(t("btn_pick_color"))
         for b, key in self.preset_buttons:
             b.setToolTip(t(key))
-        self.chk_outline.setText(t("chk_outline"))
         self.grp_bg.setTitle(t("grp_bg"))
         self.lbl_bg_opacity.setText(t("lbl_bg_opacity"))
         self.lbl_bg_color.setText(t("lbl_bg_color"))
@@ -293,6 +336,8 @@ class SettingsDialog(QDialog):
         self.b_pos.setText(t("btn_reset_pos"))
         self.b_def.setText(t("btn_defaults"))
         self.b_close.setText(t("btn_close"))
+        self.b_open_root.setText(t("btn_open_root"))
+        self.b_open_cache.setText(t("btn_open_cache"))
         self.note_saved.setText(t("note_saved"))
         for spin, step, unit in ((self.spn_size, 5, "%"), (self.spn_w, 10, "px"), (self.spn_h, 10, "px")):
             lay = spin.parentWidget().layout()
@@ -391,7 +436,7 @@ class SettingsDialog(QDialog):
         self.overlay.set_text_color(color)
         self._update_color_button()
 
-    def _color_dialog(self, initial: QColor, title_key: str) -> QColor:
+    def _color_dialog(self, initial: QColor, title_key: str, outline_controls: bool = False) -> QColor:
         """Qt's own colour dialog with every label in the chosen language."""
         from PySide6.QtWidgets import QLabel, QGroupBox
         lang = self.overlay.language
@@ -404,7 +449,7 @@ class SettingsDialog(QDialog):
             "&Basic colors": "cd_basic", "&Custom colors": "cd_custom",
             "&Pick Screen Color": "cd_pick_screen", "&Add to Custom Colors": "cd_add_custom",
             "Hu&e:": "cd_hue", "&Sat:": "cd_sat", "&Val:": "cd_val",
-            "&Red:": "cd_red", "&Green:": "cd_green", "Bl&ue:": "cd_blue",
+            "&Red:": "cd_red", "&Green:": "cd_green", "Bl&ue:": "cd_blue", "A&lpha channel:": "cd_alpha",
         }
         for lab in dlg.findChildren(QLabel) + dlg.findChildren(QGroupBox):
             src = lab.title() if isinstance(lab, QGroupBox) else lab.text()
@@ -423,12 +468,95 @@ class SettingsDialog(QDialog):
                 b.setText(tr(lang, "cd_add_custom"))
             elif b.text() == "Cancel":
                 b.setText(tr(lang, "cd_cancel"))
+        if outline_controls:
+            self._add_outline_controls(dlg, lang)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             return dlg.selectedColor()
         return QColor()
 
+    def _add_outline_controls(self, dlg: QColorDialog, lang: str) -> None:
+        """Outline on/off and outline colour, inside the lyric colour dialog."""
+        o = self.overlay
+        row = QWidget(dlg)
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 4, 0, 0)
+        chk = QCheckBox(tr(lang, "chk_outline"), row)
+        chk.setChecked(o.text_outline)
+        chk.toggled.connect(o.set_text_outline)
+        lay.addWidget(chk)
+        lay.addSpacing(12)
+        lbl = QLabel(tr(lang, "lbl_outline_color"), row)
+        lay.addWidget(lbl)
+        btn = QPushButton(tr(lang, "btn_outline_color"), row)
+        swatch = QLabel(row)
+        swatch.setFixedSize(26, 26)
+
+        def current_outline() -> QColor:
+            if o.outline_color.isValid():
+                return QColor(o.outline_color)
+            # Automatic outline: dark for light text, light for dark text (as before).
+            return QColor("#000000") if o.text_color.lightness() > 140 else QColor("#FFFFFF")
+
+        def refresh() -> None:
+            col = current_outline()
+            swatch.setStyleSheet(f"background-color: {col.name()}; border: 1px solid #888; border-radius: 4px;")
+            btn.setEnabled(o.text_outline)
+
+        def pick() -> None:
+            sub = QColorDialog(current_outline(), dlg)
+            sub.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog, True)
+            sub.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+            sub.setWindowTitle(tr(lang, "dlg_outline_color"))
+            self._translate_color_dialog(sub, lang)
+            self._install_edit_menus(sub)
+            if sub.exec() == QDialog.DialogCode.Accepted and sub.selectedColor().isValid():
+                o.set_outline_color(sub.selectedColor())
+            refresh()
+
+        def auto() -> None:
+            o.set_outline_color(None)
+            refresh()
+
+        btn.clicked.connect(pick)
+        b_auto = QPushButton(tr(lang, "btn_outline_auto"), row)
+        b_auto.clicked.connect(auto)
+        lay.addWidget(btn)
+        lay.addWidget(swatch)
+        lay.addWidget(b_auto)
+        lay.addStretch(1)
+        refresh()
+        gl = dlg.layout()
+        gl.addWidget(row)
+        for b in row.findChildren(QPushButton):
+            b.setAutoDefault(False)
+
+    def _translate_color_dialog(self, dlg: QColorDialog, lang: str) -> None:
+        labels = {
+            "&Basic colors": "cd_basic", "&Custom colors": "cd_custom",
+            "&Pick Screen Color": "cd_pick_screen", "&Add to Custom Colors": "cd_add_custom",
+            "Hu&e:": "cd_hue", "&Sat:": "cd_sat", "&Val:": "cd_val",
+            "&Red:": "cd_red", "&Green:": "cd_green", "Bl&ue:": "cd_blue", "A&lpha channel:": "cd_alpha",
+        }
+        for lab in dlg.findChildren(QLabel) + dlg.findChildren(QGroupBox):
+            src = lab.title() if isinstance(lab, QGroupBox) else lab.text()
+            key = labels.get(src)
+            if key:
+                if isinstance(lab, QGroupBox):
+                    lab.setTitle(tr(lang, key))
+                else:
+                    lab.setText(tr(lang, key))
+        for b in dlg.findChildren(QPushButton):
+            if b.text() == "OK":
+                b.setText(tr(lang, "cd_ok"))
+            elif b.text() == "&Pick Screen Color":
+                b.setText(tr(lang, "cd_pick_screen"))
+            elif b.text() == "&Add to Custom Colors":
+                b.setText(tr(lang, "cd_add_custom"))
+            elif b.text() == "Cancel":
+                b.setText(tr(lang, "cd_cancel"))
+
     def _pick_text_color(self) -> None:
-        c = self._color_dialog(self.overlay.text_color, "dlg_text_color")
+        c = self._color_dialog(self.overlay.text_color, "dlg_text_color", outline_controls=True)
         if c.isValid():
             self._set_text_color(c)
 
@@ -446,6 +574,115 @@ class SettingsDialog(QDialog):
             f"background-color: {self.overlay.bg_color.name()};"
             f"color: {'#000' if self.overlay.bg_color.lightness() > 140 else '#fff'};")
 
+    def _open_folder(self, cache: bool) -> None:
+        import os
+        from .overlay import PROJECT_DIR, CACHE_DIR
+        folder = CACHE_DIR if cache else PROJECT_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            os.startfile(str(folder))
+        else:
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    # ---------- lock shortcut ----------
+    def _hotkey_text_in_field(self) -> str:
+        seq = self.edit_hotkey.keySequence()
+        return seq.toString(QKeySequence.SequenceFormat.PortableText)
+
+    def _show_hotkey_msg(self, text: str) -> None:
+        self.lbl_hotkey_msg.setText(text)
+        self.lbl_hotkey_msg.setVisible(bool(text))
+        QTimer.singleShot(0, self._fix_layout)
+
+    def _apply_hotkey(self, text: str) -> None:
+        o = self.overlay
+        lang = o.language
+        if text and o.hotkey_parts(text) is None:
+            self._show_hotkey_msg(tr(lang, "hotkey_unsupported"))
+            self.edit_hotkey.setKeySequence(QKeySequence(o.lock_hotkey, QKeySequence.SequenceFormat.PortableText))
+            return
+        if text == o.lock_hotkey:
+            return
+        warn_qq = text.replace(" ", "") == "Ctrl+Alt+L"
+        if not o.set_lock_hotkey(text):
+            self._show_hotkey_msg(tr(lang, "hotkey_in_use", hotkey=text))
+            self.edit_hotkey.setKeySequence(QKeySequence(o.lock_hotkey, QKeySequence.SequenceFormat.PortableText))
+            return
+        self._show_hotkey_msg(tr(lang, "hotkey_qq_warning") if warn_qq else "")
+
+    def _hotkey_edited(self) -> None:
+        if self._syncing:
+            return
+        text = self._hotkey_text_in_field()
+        if not text:
+            # Field emptied by the user: treat as clearing the shortcut.
+            self._apply_hotkey("")
+            return
+        self._apply_hotkey(text)
+
+    def _hotkey_clear(self) -> None:
+        self.edit_hotkey.clear()
+        self._apply_hotkey("")
+
+    def _album_artist_toggle(self, value: bool) -> None:
+        if not self._syncing:
+            self.overlay.set_show_album_artist(value)
+
+    # ---------- layout: fit text ----------
+    def _fix_layout(self) -> None:
+        """Wrapped labels get the height their text needs; the window is wide enough for the
+        current language, so long labels (for example in English) are not cut off."""
+        content = self._content
+        for lab in content.findChildren(QLabel):
+            if lab.wordWrap() and lab.isVisibleTo(content):
+                w = lab.width()
+                if w > 0:
+                    need = lab.heightForWidth(w)
+                    if lab.minimumHeight() != need:
+                        lab.setMinimumHeight(need)
+        lay = content.layout()
+        lay.activate()
+        need_w = max(content.minimumSizeHint().width(), content.sizeHint().width())
+        sb = self.scroll.verticalScrollBar()
+        extra = sb.sizeHint().width() if sb.isVisible() else 0
+        need_w += extra + 4
+        if self.minimumWidth() != max(320, need_w):
+            self.setMinimumWidth(max(320, need_w))
+        if self.width() < self.minimumWidth():
+            self.resize(self.minimumWidth(), self.height())
+        lay.activate()
+        for lab in content.findChildren(QLabel):
+            if lab.wordWrap() and lab.isVisibleTo(content) and lab.width() > 0:
+                need = lab.heightForWidth(lab.width())
+                if lab.minimumHeight() != need:
+                    lab.setMinimumHeight(need)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._height_restored:
+            self._height_restored = True
+            saved = getattr(self.overlay, "settings_win_height", 0)
+            screen = self.screen().availableGeometry() if self.screen() else None
+            if saved and saved > 0:
+                h = saved if screen is None else min(saved, screen.height())
+            else:
+                # No saved height: show the whole content, as before.
+                h = self._content.sizeHint().height() + 2
+                if screen is not None:
+                    h = min(h, screen.height() - 40)
+            self.resize(self.width(), max(self.minimumHeight(), h))
+        self._fix_layout()
+        self.setFocus(Qt.OtherFocusReason)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.isVisible() and event.oldSize().height() > 0 and event.oldSize().height() != event.size().height():
+            self.overlay.settings_win_height = self.height()
+            self.overlay._save()
+        QTimer.singleShot(0, self._fix_layout)
+
     # ---------- from overlay to dialog ----------
     def sync_from_overlay(self) -> None:
         o = self.overlay
@@ -457,7 +694,6 @@ class SettingsDialog(QDialog):
             self.chk_on.setChecked(o.lyrics_on)
             self.chk_lock.setChecked(o.locked)
             self.chk_snap.setChecked(o.edge_snap)
-            self.chk_outline.setChecked(o.text_outline)
             self.chk_follow.setChecked(o.follow_font)
             # While the size follows the lyric size, window size controls are disabled.
             for spin in (self.spn_w, self.spn_h):
@@ -483,10 +719,16 @@ class SettingsDialog(QDialog):
                                     tr(o.language, "offset_value",
                                        dir=tr(o.language, "dir_early" if off > 0 else "dir_late"),
                                        value=f"{abs(off):.1f}"))
-            if o.hotkey_ok:
-                self.lock_hint.setText(tr(o.language, "lock_hint", hotkey="Ctrl+Alt+Shift+L"))
+            if not o.lock_hotkey:
+                self.lock_hint.setText(tr(o.language, "lock_hint_cleared"))
+            elif o.hotkey_ok:
+                self.lock_hint.setText(tr(o.language, "lock_hint", hotkey=o.lock_hotkey))
             else:
-                self.lock_hint.setText(tr(o.language, "lock_hint_no_hotkey", hotkey="Ctrl+Alt+Shift+L"))
+                self.lock_hint.setText(tr(o.language, "lock_hint_no_hotkey", hotkey=o.lock_hotkey))
+            if not self.edit_hotkey.hasFocus():
+                self.edit_hotkey.setKeySequence(QKeySequence(o.lock_hotkey, QKeySequence.SequenceFormat.PortableText))
+            self.chk_album_artist.setChecked(o.show_album_artist)
             self._update_color_button()
         finally:
             self._syncing = False
+        QTimer.singleShot(0, self._fix_layout)

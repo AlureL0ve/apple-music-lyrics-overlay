@@ -38,7 +38,7 @@ MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
 MOD_NOREPEAT = 0x4000
 HOTKEY_ID = 0x4C59  # "LY"
-HOTKEY_TEXT = "Ctrl+Alt+Shift+L"
+HOTKEY_TEXT = "Ctrl+Alt+Shift+L"   # default lock / unlock shortcut
 
 DEFAULTS = {
     "font_scale": 1.0,
@@ -55,6 +55,10 @@ DEFAULTS = {
     "language": DEFAULT_LANGUAGE,
     "follow_font": False,
     "text_outline": True,  # lyric text outline (描邊), on by default
+    "outline_color": "",   # "" = automatic outline colour (as before)
+    "lock_hotkey": HOTKEY_TEXT,  # "" = no shortcut
+    "show_album_artist": False,  # album and artist centred below the lyrics
+    "settings_win_height": 0,    # 0 = automatic
 }
 
 BUTTON_POSITIONS = {
@@ -283,6 +287,15 @@ class LyricsOverlay(QWidget):
         if not self.text_color.isValid():
             self.text_color = QColor(DEFAULTS["text_color"])
         self.text_outline = bool(s.get("text_outline", DEFAULTS["text_outline"]))
+        self.outline_color = QColor(str(s.get("outline_color", "") or ""))  # invalid = automatic
+        self.show_album_artist = bool(s.get("show_album_artist", DEFAULTS["show_album_artist"]))
+        self.lock_hotkey = str(s.get("lock_hotkey", DEFAULTS["lock_hotkey"]) or "")
+        try:
+            self.settings_win_height = int(s.get("settings_win_height", 0) or 0)
+        except (TypeError, ValueError):
+            self.settings_win_height = 0
+        self._album = ""
+        self._artist = ""
         self.bg_opacity = int(s.get("bg_opacity", DEFAULTS["bg_opacity"]))
         self.bg_color = QColor(s.get("bg_color", DEFAULTS["bg_color"]))
         self.offset = float(s.get("offset", 0.0))  # lyrics timing offset, seconds
@@ -343,6 +356,8 @@ class LyricsOverlay(QWidget):
 
         self.watcher = MediaWatcher()
         self.cache = LyricsCache(CACHE_DIR / "lyrics")
+        # Lyric files are not kept between runs: remove leftovers from an abnormal close.
+        self.cache.clear()
         self.song_key: tuple | None = None
         self.lyrics: Lyrics | None = None
         self.lyrics_state = "idle"  # idle | loading | ready | error
@@ -366,8 +381,7 @@ class LyricsOverlay(QWidget):
         if sys.platform == "win32":
             self._hotkey_filter = _HotkeyFilter(self.toggle_lock)
             QApplication.instance().installNativeEventFilter(self._hotkey_filter)
-            self.hotkey_ok = bool(ctypes.windll.user32.RegisterHotKey(
-                None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, ord("L")))
+            self.hotkey_ok = self._register_hotkey(self.lock_hotkey)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -466,8 +480,8 @@ class LyricsOverlay(QWidget):
         menu.addAction(act_on)
 
         lock_text = t("menu_unlock") if self.locked else t("menu_lock")
-        if self.hotkey_ok:
-            lock_text += f"\t{HOTKEY_TEXT}"
+        if self.hotkey_ok and self.lock_hotkey:
+            lock_text += f"\t{self.lock_hotkey}"
         act_lock = QAction(lock_text, menu)
         act_lock.triggered.connect(self.toggle_lock)
         menu.addAction(act_lock)
@@ -500,8 +514,8 @@ class LyricsOverlay(QWidget):
         state = t("tray_locked") if self.locked else t("tray_unlocked")
         on = t("tray_lyrics_on") if self.lyrics_on else t("tray_lyrics_off")
         tip = t("tray_tip", state=state, on=on)
-        if self.hotkey_ok:
-            tip += t("tray_tip_hotkey", hotkey=HOTKEY_TEXT)
+        if self.hotkey_ok and self.lock_hotkey:
+            tip += t("tray_tip_hotkey", hotkey=self.lock_hotkey)
         self.tray.setToolTip(tip)
 
     # ---------- actions ----------
@@ -549,8 +563,8 @@ class LyricsOverlay(QWidget):
         if self.locked:
             t = lambda key, **kw: tr(self.language, key, **kw)
             how = t("locked_how")
-            if self.hotkey_ok:
-                how += t("locked_how_hotkey", hotkey=HOTKEY_TEXT)
+            if self.hotkey_ok and self.lock_hotkey:
+                how += t("locked_how_hotkey", hotkey=self.lock_hotkey)
             how += t("locked_how_end")
             self.tray.showMessage(t("locked_title"), t("locked_msg") + how,
                                   make_icon(), 3000)
@@ -770,11 +784,99 @@ class LyricsOverlay(QWidget):
         if self.settings_dialog is not None:
             self.settings_dialog.sync_from_overlay()
 
+    # ---------- lock / unlock shortcut ----------
+    @staticmethod
+    def hotkey_parts(text: str):
+        """(RegisterHotKey modifiers, virtual key) for a shortcut like "Ctrl+Alt+Shift+L", or None."""
+        from PySide6.QtGui import QKeySequence
+        if not text:
+            return None
+        seq = QKeySequence(text, QKeySequence.SequenceFormat.PortableText)
+        if seq.count() != 1:
+            return None
+        comb = seq[0]
+        mods = comb.keyboardModifiers()
+        key = comb.key()
+        m = MOD_NOREPEAT
+        if mods & Qt.KeyboardModifier.ControlModifier:
+            m |= MOD_CONTROL
+        if mods & Qt.KeyboardModifier.AltModifier:
+            m |= MOD_ALT
+        if mods & Qt.KeyboardModifier.ShiftModifier:
+            m |= MOD_SHIFT
+        if mods & Qt.KeyboardModifier.MetaModifier:
+            m |= 0x0008  # MOD_WIN
+        vk = None
+        k = int(key.value) if hasattr(key, "value") else int(key)
+        if ord("A") <= k <= ord("Z") or ord("0") <= k <= ord("9"):
+            vk = k
+        elif int(Qt.Key.Key_F1.value) <= k <= int(Qt.Key.Key_F24.value):
+            vk = 0x70 + (k - int(Qt.Key.Key_F1.value))
+        else:
+            named = {
+                int(Qt.Key.Key_Space.value): 0x20, int(Qt.Key.Key_Left.value): 0x25,
+                int(Qt.Key.Key_Up.value): 0x26, int(Qt.Key.Key_Right.value): 0x27,
+                int(Qt.Key.Key_Down.value): 0x28, int(Qt.Key.Key_Home.value): 0x24,
+                int(Qt.Key.Key_End.value): 0x23, int(Qt.Key.Key_PageUp.value): 0x21,
+                int(Qt.Key.Key_PageDown.value): 0x22, int(Qt.Key.Key_Insert.value): 0x2D,
+                int(Qt.Key.Key_Delete.value): 0x2E, int(Qt.Key.Key_Pause.value): 0x13,
+            }
+            vk = named.get(k)
+        if vk is None:
+            return None
+        return m, vk
+
+    def _register_hotkey(self, text: str) -> bool:
+        if sys.platform != "win32" or not text:
+            return False
+        parts = self.hotkey_parts(text)
+        if parts is None:
+            return False
+        return bool(ctypes.windll.user32.RegisterHotKey(None, HOTKEY_ID, parts[0], parts[1]))
+
+    def _unregister_hotkey(self) -> None:
+        if sys.platform == "win32":
+            ctypes.windll.user32.UnregisterHotKey(None, HOTKEY_ID)
+        self.hotkey_ok = False
+
+    def set_lock_hotkey(self, text: str) -> bool:
+        """Change the lock shortcut. Returns False (and keeps the old one) if it cannot be registered."""
+        text = text or ""
+        old = self.lock_hotkey
+        if text == old:
+            return True
+        self._unregister_hotkey()
+        if text:
+            if not self._register_hotkey(text):
+                self.hotkey_ok = self._register_hotkey(old)
+                return False
+            self.hotkey_ok = True
+        self.lock_hotkey = text
+        self._save()
+        self.tray.setContextMenu(self._build_menu())
+        self._update_tray_tip()
+        self._sync_dialog()
+        return True
+
+    def set_outline_color(self, color) -> None:
+        self.outline_color = QColor(color) if color is not None and QColor(color).isValid() else QColor()
+        self._save()
+        self.update()
+
+    def set_show_album_artist(self, value: bool) -> None:
+        self.show_album_artist = bool(value)
+        self._save()
+        self._last_drawn = None
+        self.tick()
+        self._sync_dialog()
+        self.update()
+
     def quit(self) -> None:
         self._save()
         self.watcher.stop()
+        self.cache.clear()
         if sys.platform == "win32" and self.hotkey_ok:
-            ctypes.windll.user32.UnregisterHotKey(None, HOTKEY_ID)
+            self._unregister_hotkey()
         self.tray.hide()
         self.unlock_button.hide()
         QApplication.quit()
@@ -799,6 +901,10 @@ class LyricsOverlay(QWidget):
             "bg_opacity": self.bg_opacity,
             "bg_color": self.bg_color.name(),
             "text_outline": self.text_outline,
+            "outline_color": self.outline_color.name() if self.outline_color.isValid() else "",
+            "lock_hotkey": self.lock_hotkey,
+            "show_album_artist": self.show_album_artist,
+            "settings_win_height": self.settings_win_height,
         })
         save_settings(self.settings)
 
@@ -1041,6 +1147,7 @@ class LyricsOverlay(QWidget):
         snap = self.watcher.snapshot()
         header = ""
         rows: list[tuple[str, str]]
+        key_is_current = False
 
         if snap.error:
             rows = [(tr(self.language, "read_error"), "message"), (snap.error[:80], "dim")]
@@ -1075,6 +1182,7 @@ class LyricsOverlay(QWidget):
             elif self.lyrics.has_synced:
                 rows = self._synced_rows(snap)
                 header = ""
+                key_is_current = True
             elif any(p.strip() for p in self.lyrics.plain):
                 # Unsynced lyrics: show album, artist and a note, not the lyric text.
                 rows = self._album_artist_rows(snap, tr(self.language, "unsynced"))
@@ -1082,6 +1190,20 @@ class LyricsOverlay(QWidget):
             else:
                 rows = self._album_artist_rows(snap, tr(self.language, "no_lyrics"))
                 header = ""
+
+        if snap.has_session and snap.title:
+            self._album = (snap.album or "").strip()
+            self._artist = (snap.artist or "").strip()
+        # Optional album and artist, centred below synced lyrics. Songs without synced lyrics
+        # already show album, artist and 無時間軸 / 無歌詞, so nothing is added there.
+        if (self.show_album_artist and self.lyrics_on and snap.has_session and snap.title
+                and key_is_current and self.lyrics is not None and self.lyrics_state == "ready"
+                and self.lyrics.has_synced and not self.lyrics.instrumental):
+            rows = list(rows)
+            if self._album:
+                rows.append((self._album, "side"))
+            if self._artist:
+                rows.append((self._artist, "side"))
 
         state = (header, rows)
         if state != self._last_drawn:
@@ -1174,6 +1296,10 @@ class LyricsOverlay(QWidget):
             return
         font = self._font(role)
         fill, outline = self._colors(role)
+        custom = getattr(self, "outline_color", None)
+        if custom is not None and custom.isValid():
+            outline = QColor(custom)
+            outline.setAlpha(220)
         path = QPainterPath()
         fm = QFontMetrics(font)
         w = fm.horizontalAdvance(text)
@@ -1252,4 +1378,5 @@ class LyricsOverlay(QWidget):
         self._save()
         self.unlock_button.hide()
         self.watcher.stop()
+        self.cache.clear()
         super().closeEvent(event)

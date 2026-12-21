@@ -33,6 +33,7 @@ def main() -> int:
     window.show()
     code = app.exec()
     server.close()
+    window.cache.clear()  # also when the app ends without quit(), e.g. system logoff
     return code
 
 

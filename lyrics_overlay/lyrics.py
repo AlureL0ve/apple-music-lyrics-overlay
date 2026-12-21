@@ -170,3 +170,15 @@ class LyricsCache:
         except OSError:
             pass
         return lyr
+
+    def clear(self) -> None:
+        """Delete the cached lyric files (only files inside the lyrics cache folder)."""
+        try:
+            files = list(self.folder.glob("*.json"))
+        except OSError:
+            return
+        for f in files:
+            try:
+                f.unlink()
+            except OSError:
+                pass
