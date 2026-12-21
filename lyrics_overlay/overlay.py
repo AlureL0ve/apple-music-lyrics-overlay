@@ -608,18 +608,19 @@ class LyricsOverlay(QWidget):
                 rows = [(snap.title, "current"), (snap.artist or "", "side"),
                         ("歌詞下載失敗，請檢查網路", "dim")]
             elif self.lyrics.instrumental:
-                rows = [(snap.title, "current"), ("♪ 純音樂 ♪", "side")]
+                # Instrumental tracks are treated as having no lyrics.
+                rows = self._album_artist_rows(snap, "無歌詞")
+                header = ""
             elif self.lyrics.has_synced:
                 rows = self._synced_rows(snap)
                 header = ""
             elif any(p.strip() for p in self.lyrics.plain):
-                plain = [p for p in self.lyrics.plain if p.strip()]
-                rows = [(snap.title + "（無時間軸歌詞）", "dim")]
-                rows += [(p, "side") for p in plain[:4]]
-                if len(plain) > 4:
-                    rows.append(("…", "dim"))
+                # Unsynced lyrics: show album, artist and a note, not the lyric text.
+                rows = self._album_artist_rows(snap, "無時間軸")
+                header = ""
             else:
-                rows = [(snap.title, "current"), (snap.artist or "", "side"), ("找不到歌詞", "dim")]
+                rows = self._album_artist_rows(snap, "無歌詞")
+                header = ""
 
         state = (header, rows)
         if state != self._last_drawn:
@@ -627,6 +628,23 @@ class LyricsOverlay(QWidget):
             self.header = header
             self.rows = rows
             self.update()
+
+    @staticmethod
+    def _album_artist_rows(snap: NowPlaying, note: str) -> list[tuple[str, str]]:
+        """Album, artist, and a final note (無時間軸 / 無歌詞). No lyric text.
+
+        Apple Music reports the album inside the artist field ("Artist — Album"),
+        which media.split_artist_album already separates into snap.album.
+        If no album is known, the song title is shown instead.
+        """
+        first = snap.album.strip() if snap.album else ""
+        if not first:
+            first = snap.title
+        rows: list[tuple[str, str]] = [(first, "current")]
+        if snap.artist:
+            rows.append((snap.artist, "side"))
+        rows.append((note, "dim"))
+        return rows
 
     def _synced_rows(self, snap: NowPlaying) -> list[tuple[str, str]]:
         lines = self.lyrics.synced
