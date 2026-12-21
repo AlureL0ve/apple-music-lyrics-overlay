@@ -1,0 +1,14 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "執行歌詞懸浮窗",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "lyrics_overlay",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}",
+            "python": "D:\\anaconda\\python.exe"
+        }
+    ]
+}

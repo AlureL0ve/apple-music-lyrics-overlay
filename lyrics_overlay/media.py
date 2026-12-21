@@ -1,0 +1,156 @@
+"""Read the Windows "now playing" info (SMTC) through a background PowerShell process.
+
+No extra Python packages are needed: Windows PowerShell 5.1 can talk to WinRT.
+The reader only reads; it never controls playback.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("smtc_reader.ps1")
+
+# Hide the PowerShell console window.
+CREATE_NO_WINDOW = 0x08000000
+
+
+@dataclass
+class NowPlaying:
+    has_session: bool = False
+    app: str = ""
+    title: str = ""
+    artist: str = ""
+    album: str = ""
+    status: str = ""
+    position: float = 0.0
+    duration: float = 0.0
+    updated: float = 0.0
+    rate: float = 1.0
+    received_at: float = 0.0  # time.time() when Python received this snapshot
+    error: str = ""
+
+    @property
+    def is_playing(self) -> bool:
+        return self.status == "Playing"
+
+    def current_position(self) -> float:
+        """Playback position now, interpolated since the last SMTC update."""
+        pos = self.position
+        if self.is_playing:
+            anchor = self.updated if self.updated > 0 else self.received_at
+            elapsed = time.time() - anchor
+            # Guard against weird clocks / stale timestamps.
+            if 0 <= elapsed < 3600:
+                pos += elapsed * (self.rate or 1.0)
+        if self.duration > 0:
+            pos = min(pos, self.duration)
+        return max(pos, 0.0)
+
+
+def split_artist_album(artist: str, album: str) -> tuple[str, str]:
+    """Apple Music reports artist as "Artist — Album" and leaves album empty."""
+    artist = (artist or "").strip()
+    album = (album or "").strip()
+    for sep in (" — ", " – "):
+        if sep in artist:
+            name, rest = artist.split(sep, 1)
+            return name.strip(), album or rest.strip()
+    return artist, album
+
+
+class MediaWatcher:
+    """Keeps the latest NowPlaying snapshot, updated by a reader thread."""
+
+    def __init__(self, interval_ms: int = 500) -> None:
+        self.interval_ms = interval_ms
+        self._latest = NowPlaying()
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="smtc-reader", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        proc = self._proc
+        if proc and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def snapshot(self) -> NowPlaying:
+        with self._lock:
+            return self._latest
+
+    def _set(self, snap: NowPlaying) -> None:
+        with self._lock:
+            self._latest = snap
+
+    def _run(self) -> None:
+        if sys.platform != "win32":
+            self._set(NowPlaying(error="只支援 Windows"))
+            return
+        while not self._stop.is_set():
+            try:
+                self._proc = subprocess.Popen(
+                    [
+                        "powershell.exe", "-NoProfile", "-NonInteractive",
+                        "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT),
+                        "-IntervalMs", str(self.interval_ms),
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    creationflags=CREATE_NO_WINDOW,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                assert self._proc.stdout is not None
+                for line in self._proc.stdout:
+                    if self._stop.is_set():
+                        break
+                    self._handle_line(line)
+            except Exception as exc:  # keep the overlay alive
+                self._set(NowPlaying(error=str(exc)))
+            if not self._stop.is_set():
+                # PowerShell exited unexpectedly; restart after a short pause.
+                self._stop.wait(3)
+
+    def _handle_line(self, line: str) -> None:
+        line = line.strip().lstrip("\ufeff")
+        if not line.startswith("{"):
+            return
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            return
+        now = time.time()
+        if not data.get("ok"):
+            self._set(NowPlaying(error=str(data.get("error", "讀取失敗")), received_at=now))
+            return
+        if not data.get("session"):
+            self._set(NowPlaying(has_session=False, received_at=now))
+            return
+        artist, album = split_artist_album(data.get("artist", ""), data.get("album", ""))
+        self._set(NowPlaying(
+            has_session=True,
+            app=data.get("app", "") or "",
+            title=(data.get("title", "") or "").strip(),
+            artist=artist,
+            album=album,
+            status=data.get("status", "") or "",
+            position=float(data.get("position") or 0.0),
+            duration=float(data.get("duration") or 0.0),
+            updated=float(data.get("updated") or 0.0),
+            rate=float(data.get("rate") or 1.0),
+            received_at=now,
+        ))

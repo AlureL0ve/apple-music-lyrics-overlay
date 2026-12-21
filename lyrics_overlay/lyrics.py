@@ -1,0 +1,172 @@
+"""Fetch lyrics from LRCLIB (https://lrclib.net) with a local file cache."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .lrc import parse_lrc
+
+API = "https://lrclib.net/api"
+USER_AGENT = "apple-music-lyrics-overlay/0.1 (personal project; https://lrclib.net)"
+TIMEOUT = 10
+
+
+@dataclass
+class Lyrics:
+    synced: list[tuple[float, str]] = field(default_factory=list)
+    plain: list[str] = field(default_factory=list)
+    instrumental: bool = False
+    found: bool = False
+    error: str = ""
+
+    @property
+    def has_synced(self) -> bool:
+        return bool(self.synced)
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", " ", (s or "").strip().lower())
+
+
+def _strip_brackets(title: str) -> str:
+    """Remove (...) and [...] parts, e.g. "Gorgeous (feat. Kid Cudi)" -> "Gorgeous"."""
+    t = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", title or "")
+    t = re.sub(r"\s+(feat\.?|ft\.?|featuring)\s+.*$", "", t, flags=re.IGNORECASE)
+    return t.strip()
+
+
+def _request(path: str, params: dict) -> object | None:
+    url = f"{API}/{path}?" + urllib.parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+
+
+def _from_record(rec: dict) -> Lyrics:
+    synced = parse_lrc(rec.get("syncedLyrics") or "")
+    plain = [ln.rstrip() for ln in (rec.get("plainLyrics") or "").splitlines()]
+    instrumental = bool(rec.get("instrumental"))
+    return Lyrics(synced=synced, plain=plain, instrumental=instrumental,
+                  found=bool(synced or any(p.strip() for p in plain) or instrumental))
+
+
+def _pick_best(results: list[dict], title: str, artist: str, duration: float) -> dict | None:
+    """Choose the search result that best matches title/artist/duration, preferring synced."""
+    want_title = _norm(_strip_brackets(title))
+    want_artist = _norm(artist)
+    best, best_score = None, float("-inf")
+    for rec in results:
+        if not isinstance(rec, dict):
+            continue
+        score = 0.0
+        rt = _norm(_strip_brackets(rec.get("trackName") or ""))
+        ra = _norm(rec.get("artistName") or "")
+        if rt == want_title:
+            score += 4
+        elif want_title and (want_title in rt or rt in want_title):
+            score += 2
+        if want_artist and (ra == want_artist or want_artist in ra or ra in want_artist):
+            score += 3
+        if duration > 0 and rec.get("duration"):
+            diff = abs(float(rec["duration"]) - duration)
+            if diff <= 2:
+                score += 3
+            elif diff <= 5:
+                score += 1.5
+            elif diff > 15:
+                score -= 4
+        if rec.get("syncedLyrics"):
+            score += 2
+        elif rec.get("plainLyrics") or rec.get("instrumental"):
+            score += 0.5
+        if score > best_score:
+            best, best_score = rec, score
+    # Require at least a reasonable title match.
+    return best if best_score >= 4 else None
+
+
+def fetch_lyrics(title: str, artist: str, album: str = "", duration: float = 0.0) -> Lyrics:
+    """Look up lyrics: exact get (with/without album), then search. Raises on network errors."""
+    dur = int(round(duration)) if duration and duration > 0 else None
+    attempts = [
+        {"track_name": title, "artist_name": artist, "album_name": album, "duration": dur},
+        {"track_name": title, "artist_name": artist, "duration": dur},
+        {"track_name": title, "artist_name": artist},
+    ]
+    short = _strip_brackets(title)
+    if short and short != title:
+        attempts.append({"track_name": short, "artist_name": artist, "duration": dur})
+
+    fallback_plain: Lyrics | None = None
+    for params in attempts:
+        rec = _request("get", params)
+        if isinstance(rec, dict):
+            lyr = _from_record(rec)
+            if lyr.has_synced or lyr.instrumental:
+                return lyr
+            if lyr.found and fallback_plain is None:
+                fallback_plain = lyr
+
+    searches = [{"track_name": title, "artist_name": artist}]
+    if short and short != title:
+        searches.append({"track_name": short, "artist_name": artist})
+    searches.append({"q": f"{title} {artist}".strip()})
+    for params in searches:
+        results = _request("search", params)
+        if isinstance(results, list) and results:
+            best = _pick_best(results, title, artist, duration or 0.0)
+            if best:
+                lyr = _from_record(best)
+                if lyr.has_synced or lyr.instrumental:
+                    return lyr
+                if lyr.found and fallback_plain is None:
+                    fallback_plain = lyr
+
+    return fallback_plain or Lyrics(found=False)
+
+
+class LyricsCache:
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.folder.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, title: str, artist: str, duration: float) -> Path:
+        key = f"{_norm(artist)}|{_norm(title)}|{int(round(duration or 0))}"
+        digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+        safe = re.sub(r"[^\w\-]+", "_", f"{artist}-{title}")[:60].strip("_")
+        return self.folder / f"{safe}-{digest}.json"
+
+    def get(self, title: str, artist: str, album: str, duration: float) -> Lyrics:
+        path = self._path(title, artist, duration)
+        if path.exists():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                return Lyrics(
+                    synced=[(float(t), s) for t, s in data.get("synced", [])],
+                    plain=list(data.get("plain", [])),
+                    instrumental=bool(data.get("instrumental")),
+                    found=bool(data.get("found")),
+                )
+            except (OSError, ValueError):
+                pass
+        lyr = fetch_lyrics(title, artist, album, duration)
+        try:
+            path.write_text(json.dumps({
+                "title": title, "artist": artist, "album": album, "duration": duration,
+                "synced": lyr.synced, "plain": lyr.plain,
+                "instrumental": lyr.instrumental, "found": lyr.found,
+            }, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+        return lyr
