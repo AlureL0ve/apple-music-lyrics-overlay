@@ -54,6 +54,7 @@ DEFAULTS = {
     "button_pos": "top_right",
     "language": DEFAULT_LANGUAGE,
     "follow_font": False,
+    "text_outline": True,  # lyric text outline (描邊), on by default
 }
 
 BUTTON_POSITIONS = {
@@ -63,7 +64,7 @@ BUTTON_POSITIONS = {
     "top_center": "頂部置中",
 }
 
-SNAP_DISTANCE = 16   # px: while dragging, cursor this close to a screen edge -> window snaps flush to it
+SNAP_DISTANCE = 8    # px: while dragging, cursor this close to a screen edge -> window snaps flush to it
 
 
 def load_settings() -> dict:
@@ -281,6 +282,7 @@ class LyricsOverlay(QWidget):
         self.text_color = QColor(s.get("text_color", DEFAULTS["text_color"]))
         if not self.text_color.isValid():
             self.text_color = QColor(DEFAULTS["text_color"])
+        self.text_outline = bool(s.get("text_outline", DEFAULTS["text_outline"]))
         self.bg_opacity = int(s.get("bg_opacity", DEFAULTS["bg_opacity"]))
         self.bg_color = QColor(s.get("bg_color", DEFAULTS["bg_color"]))
         self.offset = float(s.get("offset", 0.0))  # lyrics timing offset, seconds
@@ -421,6 +423,7 @@ class LyricsOverlay(QWidget):
         self.button_pos = value
         self._save()
         self._update_unlock_button()
+        self._apply_auto_height()
         self._sync_dialog()
         self.update()
 
@@ -434,6 +437,24 @@ class LyricsOverlay(QWidget):
 
     def _controls_visible(self) -> bool:
         return self._hover and not self.locked
+
+    def _top_reserve(self) -> float:
+        """Space kept free at the top for the centred buttons (頂部置中) while they are shown.
+
+        Returns 0 when the buttons are hidden or placed elsewhere, so the lyrics go back
+        to their normal position.
+        """
+        if getattr(self, "button_pos", "top_right") != "top_center":
+            return 0.0
+        shown = self._controls_visible()
+        ub = getattr(self, "unlock_button", None)
+        locked_shown = self.locked and ub is not None and ub.isVisible()
+        if not (shown or locked_shown):
+            return 0.0
+        bottom = max(r.bottom() for r in self._button_rects().values())
+        if locked_shown:
+            bottom = max(bottom, ub.y() + ub.height() - self.y())
+        return float(bottom) + 4.0
 
     # ---------- menus ----------
     def _build_menu(self) -> QMenu:
@@ -540,7 +561,8 @@ class LyricsOverlay(QWidget):
             return
         if self.locked and self.isVisible():
             btn.place()
-            self._track_unlock_button()
+            if not getattr(self, "_in_unlock_visibility_change", False):
+                self._track_unlock_button()
         else:
             self._unlock_visible = False
             btn.hide()
@@ -556,6 +578,14 @@ class LyricsOverlay(QWidget):
             btn.raise_()
         else:
             btn.hide()
+        if getattr(self, "button_pos", "top_right") == "top_center":
+            # Re-layout for the reserved top space without re-deciding unlock visibility.
+            self._in_unlock_visibility_change = True
+            try:
+                self._apply_auto_height()
+            finally:
+                self._in_unlock_visibility_change = False
+            self.update()
 
     def _track_unlock_button(self) -> None:
         """Show the unlock icon only while the mouse is over the overlay and moving toward it."""
@@ -679,6 +709,12 @@ class LyricsOverlay(QWidget):
             self._save()
             self.update()
 
+    def set_text_outline(self, value: bool) -> None:
+        self.text_outline = bool(value)
+        self._save()
+        self._sync_dialog()
+        self.update()
+
     def set_bg_opacity(self, value: int) -> None:
         self.bg_opacity = min(100, max(0, int(value)))
         self._save()
@@ -701,6 +737,7 @@ class LyricsOverlay(QWidget):
 
     def reset_defaults(self) -> None:
         self.text_color = QColor(DEFAULTS["text_color"])
+        self.text_outline = DEFAULTS["text_outline"]
         self.bg_opacity = DEFAULTS["bg_opacity"]
         self.bg_color = QColor(DEFAULTS["bg_color"])
         self.offset = 0.0
@@ -761,6 +798,7 @@ class LyricsOverlay(QWidget):
             "text_color": self.text_color.name(),
             "bg_opacity": self.bg_opacity,
             "bg_color": self.bg_color.name(),
+            "text_outline": self.text_outline,
         })
         save_settings(self.settings)
 
@@ -821,7 +859,12 @@ class LyricsOverlay(QWidget):
         total = sum(heights)
         # The outline stroke is drawn around the glyphs and can extend past the line box.
         stroke = 4.5 * self.font_scale
-        return int(math.ceil(total + 2 * (6 + stroke / 2 + 2)))
+        pad = 6 + stroke / 2 + 2
+        reserve = self._top_reserve()
+        if reserve > 0:
+            # Text is moved below the centred buttons: keep it fully visible there.
+            return int(math.ceil(max(total + 2 * pad, reserve + total + pad)))
+        return int(math.ceil(total + 2 * pad))
 
     def _return_to_anchor(self) -> None:
         if self._auto_expanded and self._anchor_y is not None and self.y() != self._anchor_y:
@@ -909,10 +952,12 @@ class LyricsOverlay(QWidget):
     # ---------- mouse ----------
     def enterEvent(self, event) -> None:
         self._hover = True
+        self._apply_auto_height()
         self.update()
 
     def leaveEvent(self, event) -> None:
         self._hover = False
+        self._apply_auto_height()
         self.update()
 
     def mousePressEvent(self, event) -> None:
@@ -990,6 +1035,7 @@ class LyricsOverlay(QWidget):
             inside = self.frameGeometry().contains(QCursor.pos())
             if inside != self._hover and self._drag_start is None:
                 self._hover = inside
+                self._apply_auto_height()
                 self.update()
 
         snap = self.watcher.snapshot()
@@ -1135,9 +1181,10 @@ class LyricsOverlay(QWidget):
         y = rect.y() + (rect.height() + fm.ascent() - fm.descent()) / 2
         path.addText(x, y, font, text)
         width = 4.5 if role in ("current", "message") else 3.0
-        p.setPen(QPen(outline, width * self.font_scale, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(path)
+        if getattr(self, "text_outline", True):
+            p.setPen(QPen(outline, width * self.font_scale, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
         p.fillPath(path, fill)
 
     def _draw_controls(self, p: QPainter) -> None:
@@ -1178,11 +1225,18 @@ class LyricsOverlay(QWidget):
             blocks, heights = self._content_blocks()
             total = sum(heights)
             y = max(6.0, (self.height() - total) / 2)
+            reserve = self._top_reserve()
+            if reserve > 0 and y < reserve:
+                y = reserve
             for (text, role), h in zip(blocks, heights):
                 self._draw_text(p, QRectF(margin, y, max_width, h), text, role)
                 y += h
         elif hover_hint:
-            self._draw_text(p, QRectF(24, self.height() / 2 - 16, self.width() - 48, 32),
+            hy = self.height() / 2 - 16
+            reserve = self._top_reserve()
+            if reserve > 0 and hy < reserve:
+                hy = reserve
+            self._draw_text(p, QRectF(24, hy, self.width() - 48, 32),
                             tr(self.language, "lyrics_off_hint"), "dim")
 
         if hover_hint:

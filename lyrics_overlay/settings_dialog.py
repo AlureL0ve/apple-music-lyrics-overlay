@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QValidator
 from PySide6.QtWidgets import (
+    QLineEdit,
     QCheckBox, QColorDialog, QDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QComboBox, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
@@ -145,6 +146,10 @@ class SettingsDialog(QDialog):
             color_row.addWidget(b)
         color_row.addStretch(1)
         grid.addLayout(color_row, 1, 1, 1, 2)
+        # Outline on/off, inside the lyric colour area next to the colour choices.
+        self.chk_outline = QCheckBox()
+        self.chk_outline.toggled.connect(self._outline_toggle)
+        grid.addWidget(self.chk_outline, 2, 1, 1, 2)
         root.addWidget(look_box)
         root.addWidget(win_box)
 
@@ -212,11 +217,40 @@ class SettingsDialog(QDialog):
 
         self.retranslate()
         self.sync_from_overlay()
+        self._install_edit_menus(self)
         # No control focused or shown as the default button when the window opens.
         for b in self.findChildren(QPushButton):
             b.setAutoDefault(False)
             b.setDefault(False)
         self.setFocusPolicy(Qt.StrongFocus)
+
+    @staticmethod
+    def _localized_edit_menu(edit: QLineEdit, lang: str):
+        """Right-click menu of a text box, in the chosen language."""
+        menu = edit.createStandardContextMenu()
+        names = {"&Undo": "cm_undo", "&Redo": "cm_redo", "Cu&t": "cm_cut", "&Copy": "cm_copy",
+                 "&Paste": "cm_paste", "Delete": "cm_delete", "Select All": "cm_select_all"}
+        for a in menu.actions():
+            text, _tab, shortcut = a.text().partition("\t")
+            key = names.get(text)
+            if key:
+                label = tr(lang, key)
+                a.setText(label + ("\t" + shortcut if shortcut else ""))
+        return menu
+
+    def _install_edit_menus(self, root: QWidget) -> None:
+        for edit in root.findChildren(QLineEdit):
+            if edit.property("localized_menu"):
+                continue
+            edit.setProperty("localized_menu", True)
+            edit.setContextMenuPolicy(Qt.CustomContextMenu)
+            edit.customContextMenuRequested.connect(
+                lambda pos, e=edit: self._show_edit_menu(e, pos))
+
+    def _show_edit_menu(self, edit: QLineEdit, pos) -> None:
+        menu = self._localized_edit_menu(edit, self.overlay.language)
+        menu.exec(edit.mapToGlobal(pos))
+        menu.deleteLater()
 
 
     def showEvent(self, event) -> None:
@@ -246,6 +280,7 @@ class SettingsDialog(QDialog):
         self.btn_color.setText(t("btn_pick_color"))
         for b, key in self.preset_buttons:
             b.setToolTip(t(key))
+        self.chk_outline.setText(t("chk_outline"))
         self.grp_bg.setTitle(t("grp_bg"))
         self.lbl_bg_opacity.setText(t("lbl_bg_opacity"))
         self.lbl_bg_color.setText(t("lbl_bg_color"))
@@ -324,6 +359,10 @@ class SettingsDialog(QDialog):
         if not self._syncing:
             self.overlay.set_follow_font(value)
 
+    def _outline_toggle(self, value: bool) -> None:
+        if not self._syncing:
+            self.overlay.set_text_outline(value)
+
     def _snap_toggle(self, value: bool) -> None:
         if not self._syncing:
             self.overlay.set_edge_snap(value)
@@ -352,13 +391,49 @@ class SettingsDialog(QDialog):
         self.overlay.set_text_color(color)
         self._update_color_button()
 
+    def _color_dialog(self, initial: QColor, title_key: str) -> QColor:
+        """Qt's own colour dialog with every label in the chosen language."""
+        from PySide6.QtWidgets import QLabel, QGroupBox
+        lang = self.overlay.language
+        dlg = QColorDialog(initial, self)
+        dlg.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog, True)
+        dlg.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        dlg.setWindowTitle(tr(lang, title_key))
+        self._install_edit_menus(dlg)
+        labels = {
+            "&Basic colors": "cd_basic", "&Custom colors": "cd_custom",
+            "&Pick Screen Color": "cd_pick_screen", "&Add to Custom Colors": "cd_add_custom",
+            "Hu&e:": "cd_hue", "&Sat:": "cd_sat", "&Val:": "cd_val",
+            "&Red:": "cd_red", "&Green:": "cd_green", "Bl&ue:": "cd_blue",
+        }
+        for lab in dlg.findChildren(QLabel) + dlg.findChildren(QGroupBox):
+            src = lab.title() if isinstance(lab, QGroupBox) else lab.text()
+            key = labels.get(src)
+            if key:
+                if isinstance(lab, QGroupBox):
+                    lab.setTitle(tr(lang, key))
+                else:
+                    lab.setText(tr(lang, key))
+        for b in dlg.findChildren(QPushButton):
+            if b.text() == "OK":
+                b.setText(tr(lang, "cd_ok"))
+            elif b.text() == "&Pick Screen Color":
+                b.setText(tr(lang, "cd_pick_screen"))
+            elif b.text() == "&Add to Custom Colors":
+                b.setText(tr(lang, "cd_add_custom"))
+            elif b.text() == "Cancel":
+                b.setText(tr(lang, "cd_cancel"))
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            return dlg.selectedColor()
+        return QColor()
+
     def _pick_text_color(self) -> None:
-        c = QColorDialog.getColor(self.overlay.text_color, self, tr(self.overlay.language, "dlg_text_color"))
+        c = self._color_dialog(self.overlay.text_color, "dlg_text_color")
         if c.isValid():
             self._set_text_color(c)
 
     def _pick_bg_color(self) -> None:
-        c = QColorDialog.getColor(self.overlay.bg_color, self, tr(self.overlay.language, "dlg_bg_color"))
+        c = self._color_dialog(self.overlay.bg_color, "dlg_bg_color")
         if c.isValid():
             self.overlay.set_bg_color(c)
             self._update_color_button()
@@ -382,6 +457,7 @@ class SettingsDialog(QDialog):
             self.chk_on.setChecked(o.lyrics_on)
             self.chk_lock.setChecked(o.locked)
             self.chk_snap.setChecked(o.edge_snap)
+            self.chk_outline.setChecked(o.text_outline)
             self.chk_follow.setChecked(o.follow_font)
             # While the size follows the lyric size, window size controls are disabled.
             for spin in (self.spn_w, self.spn_h):
