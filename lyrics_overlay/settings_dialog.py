@@ -6,7 +6,7 @@ import sys
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QValidator, QKeySequence
 from PySide6.QtWidgets import (
-    QLineEdit, QScrollArea, QFrame, QMessageBox, QKeySequenceEdit,
+    QLineEdit, QScrollArea, QFrame, QKeySequenceEdit,
     QCheckBox, QColorDialog, QDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QComboBox, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )

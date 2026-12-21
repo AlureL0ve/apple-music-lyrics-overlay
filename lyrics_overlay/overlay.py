@@ -18,7 +18,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
-from .i18n import DEFAULT_LANGUAGE, LANGUAGES, normalize, tr
+from .i18n import DEFAULT_LANGUAGE, normalize, tr
 from .lrc import current_index
 from .lyrics import Lyrics, LyricsCache
 from .media import MediaWatcher, NowPlaying
@@ -226,7 +226,6 @@ class UnlockButton(QWidget):
 
     def place(self) -> None:
         o = self.overlay
-        pos = getattr(o, "button_pos", "top_right")
         # Centre the unlock icon on the (hidden) lock icon, in every position.
         # Other positions: centre the unlock icon on the (hidden) lock icon.
         lock = o._button_rects()["lock"]
@@ -397,9 +396,6 @@ class LyricsOverlay(QWidget):
         self.watcher.start()
 
     # ---------- geometry helpers ----------
-    def _wanted_height(self) -> int:
-        return int(max(250 * self.font_scale, 250 * self.font_scale))
-
     def _button_rects(self) -> dict[str, QRectF]:
         size = 26.0   # click area; the drawn icon is about 18 px
         gap = 2.0
@@ -885,6 +881,7 @@ class LyricsOverlay(QWidget):
         anchor_y = self.y()
         if self._auto_expanded and self._anchor_y is not None:
             anchor_y = self._anchor_y
+        before = dict(self.settings)
         self.settings.update({
             "x": self.x(), "y": anchor_y,
             "edge_snap": self.edge_snap,
@@ -906,7 +903,8 @@ class LyricsOverlay(QWidget):
             "show_album_artist": self.show_album_artist,
             "settings_win_height": self.settings_win_height,
         })
-        save_settings(self.settings)
+        if self.settings != before or not SETTINGS_FILE.exists():
+            save_settings(self.settings)
 
     def _position_is_visible(self) -> bool:
         """True if enough of the window is inside some screen's available area."""

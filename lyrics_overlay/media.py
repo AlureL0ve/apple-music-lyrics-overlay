@@ -19,6 +19,67 @@ SCRIPT = Path(__file__).with_name("smtc_reader.ps1")
 CREATE_NO_WINDOW = 0x08000000
 
 
+class _KillOnCloseJob:
+    """Windows job that ends its processes when this process ends, even if it is killed.
+
+    Without it, force-stopping the overlay (or a crash) left the PowerShell reader running.
+    """
+
+    def __init__(self) -> None:
+        self.handle = None
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CreateJobObjectW.restype = wintypes.HANDLE
+            job = k32.CreateJobObjectW(None, None)
+            if not job:
+                return
+
+            class BASIC(ctypes.Structure):
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                            ("PerJobUserTimeLimit", ctypes.c_int64),
+                            ("LimitFlags", wintypes.DWORD),
+                            ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t),
+                            ("ActiveProcessLimit", wintypes.DWORD),
+                            ("Affinity", ctypes.c_size_t),
+                            ("PriorityClass", wintypes.DWORD),
+                            ("SchedulingClass", wintypes.DWORD)]
+
+            class IO(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_uint64) for n in (
+                    "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                    "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+            class EXTENDED(ctypes.Structure):
+                _fields_ = [("BasicLimitInformation", BASIC), ("IoInfo", IO),
+                            ("ProcessMemoryLimit", ctypes.c_size_t),
+                            ("JobMemoryLimit", ctypes.c_size_t),
+                            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                            ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+            info = EXTENDED()
+            info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if k32.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info)):
+                self.handle = job
+        except Exception:
+            self.handle = None
+
+    def add(self, proc) -> None:
+        if self.handle is None:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.AssignProcessToJobObject(wintypes.HANDLE(self.handle), wintypes.HANDLE(int(proc._handle)))
+        except Exception:
+            pass
+
+
 @dataclass
 class NowPlaying:
     has_session: bool = False
@@ -73,6 +134,7 @@ class MediaWatcher:
         self._proc: subprocess.Popen | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._job = _KillOnCloseJob()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="smtc-reader", daemon=True)
@@ -114,6 +176,7 @@ class MediaWatcher:
                     encoding="utf-8",
                     errors="replace",
                 )
+                self._job.add(self._proc)
                 assert self._proc.stdout is not None
                 for line in self._proc.stdout:
                     if self._stop.is_set():
