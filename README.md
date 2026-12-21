@@ -4,7 +4,7 @@
 
 ## 繁體中文
 
-在 Windows 上播放 **Apple Music** 時，就算切換到其他視窗，也能在螢幕上看見同步歌詞的小工具。
+在 Windows 上播放 **Apple Music** 時，就算切換到其他視窗，也能在螢幕上看見同步歌詞的小工具。（這個工具是完全vibe coding的產物）
 
 專案頁面：<https://github.com/Alurel0ve/apple-music-lyrics-overlay>
 
@@ -190,7 +190,7 @@ apple-music-lyrics-overlay/
 
 ## English
 
-A small Windows tool that keeps synced lyrics on screen while **Apple Music** is playing, even after you switch to another window.
+A small Windows tool that keeps synced lyrics on screen while **Apple Music** is playing, even after you switch to another window. (this is a full vibe coding project)
 
 Project page: <https://github.com/Alurel0ve/apple-music-lyrics-overlay>
 
