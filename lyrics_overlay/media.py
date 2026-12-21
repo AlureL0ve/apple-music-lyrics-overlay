@@ -1,4 +1,4 @@
-"""Read the Windows "now playing" info (SMTC) through a background PowerShell process.
+"""Read the Windows "now playing" info (SMTC) through a small background reader process.
 
 No extra Python packages are needed: Windows PowerShell 5.1 can talk to WinRT.
 The reader only reads; it never controls playback.
@@ -14,6 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("smtc_reader.ps1")
+# Small native reader (built from smtc_reader.cpp). Same JSON lines as the PowerShell
+# reader, but without the PowerShell/.NET runtime, so it uses far less memory.
+NATIVE = Path(__file__).with_name("smtc_reader.exe")
 
 # Hide the PowerShell console window.
 CREATE_NO_WINDOW = 0x08000000
@@ -161,14 +164,19 @@ class MediaWatcher:
         if sys.platform != "win32":
             self._set(NowPlaying(error="只支援 Windows"))
             return
+        use_native = NATIVE.exists()
         while not self._stop.is_set():
             try:
-                self._proc = subprocess.Popen(
-                    [
+                if use_native:
+                    cmd = [str(NATIVE), "-IntervalMs", str(self.interval_ms)]
+                else:
+                    cmd = [
                         "powershell.exe", "-NoProfile", "-NonInteractive",
                         "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT),
                         "-IntervalMs", str(self.interval_ms),
-                    ],
+                    ]
+                self._proc = subprocess.Popen(
+                    cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     stdin=subprocess.DEVNULL,
@@ -178,10 +186,18 @@ class MediaWatcher:
                 )
                 self._job.add(self._proc)
                 assert self._proc.stdout is not None
+                started = time.monotonic()
+                got_line = False
                 for line in self._proc.stdout:
                     if self._stop.is_set():
                         break
+                    got_line = True
                     self._handle_line(line)
+                if (use_native and not got_line and not self._stop.is_set()
+                        and time.monotonic() - started < 3):
+                    # The native reader could not run here (blocked or damaged); use PowerShell.
+                    use_native = False
+                    continue
             except Exception as exc:  # keep the overlay alive
                 self._set(NowPlaying(error=str(exc)))
             if not self._stop.is_set():
