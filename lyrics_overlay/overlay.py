@@ -949,7 +949,7 @@ class LyricsOverlay(QWidget):
         if self.header:
             blocks.append((self.header, "header"))
         for text, role in self.rows:
-            max_lines = 2 if role == "current" else 1
+            max_lines = 2 if role == "current" else (6 if role == "meta" else 1)
             for piece in self._wrap(text, self._font(role), max_width, max_lines):
                 blocks.append((piece, role))
         heights = [QFontMetrics(self._font(role)).height() * 1.12 for _, role in blocks]
@@ -1199,24 +1199,19 @@ class LyricsOverlay(QWidget):
             self._album = (snap.album or "").strip()
             self._artist = (snap.artist or "").strip()
             self._title = (snap.title or "").strip()
-        # Optional song title, album and artist, centred below synced lyrics, in the same
-        # smaller style. Songs without synced lyrics already show album, artist and
-        # 無時間軸 / 無歌詞; there the song title is added only when it is not already shown
-        # (it is shown in place of a missing album), and nothing is duplicated.
+        # Optional "album-title-artist" line, centred below synced lyrics, small and faint.
+        # Songs without synced lyrics get the same line, with 無時間軸 / 無歌詞 kept on its
+        # own line below it. Missing album or artist (and its hyphen) is left out.
         if (self.show_album_artist and self.lyrics_on and snap.has_session and snap.title
                 and self.lyrics is not None and self.lyrics_state == "ready"):
-            title = getattr(self, "_title", "")
+            parts = [x for x in (self._album, getattr(self, "_title", ""), self._artist) if x]
+            meta = "-".join(parts)
             if key_is_current and self.lyrics.has_synced and not self.lyrics.instrumental:
-                rows = list(rows)
-                if title:
-                    rows.append((title, "faint"))
-                if self._album:
-                    rows.append((self._album, "faint"))
-                if self._artist:
-                    rows.append((self._artist, "faint"))
-            elif album_rows_shown and title and self._album and title != self._album:
-                rows = list(rows)
-                rows.insert(0, (title, "faint"))
+                if meta:
+                    rows = list(rows) + [(meta, "meta")]
+            elif album_rows_shown and meta:
+                note = rows[-1] if rows else ("", "dim")
+                rows = [(meta, "meta"), note]
 
         state = (header, rows)
         if state != self._last_drawn:
@@ -1261,7 +1256,7 @@ class LyricsOverlay(QWidget):
     # ---------- painting ----------
     def _font(self, role: str) -> QFont:
         base = 26 * self.font_scale
-        sizes = {"current": base, "side": base * 0.68, "faint": base * 0.58,
+        sizes = {"current": base, "side": base * 0.68, "faint": base * 0.58, "meta": base * 0.58,
                  "dim": base * 0.55, "message": base * 0.8, "header": base * 0.45}
         f = QFont("Microsoft JhengHei UI")
         f.setStyleHint(QFont.SansSerif)
@@ -1270,7 +1265,7 @@ class LyricsOverlay(QWidget):
         return f
 
     def _colors(self, role: str) -> tuple[QColor, QColor]:
-        alpha = {"current": 255, "message": 245, "side": 175, "faint": 115,
+        alpha = {"current": 255, "message": 245, "side": 175, "faint": 115, "meta": 115,
                  "dim": 150, "header": 190}.get(role, 255)
         fill = QColor(self.text_color)
         fill.setAlpha(alpha)
