@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 
+from . import autostart
 from .i18n import LANGUAGES, tr
 
 PRESET_COLORS = [
@@ -263,6 +264,14 @@ class SettingsDialog(QDialog):
         folders.addStretch(1)
         root.addLayout(folders)
 
+        # --- start with Windows (same Startup shortcut as the right-click and tray menu) ---
+        self.chk_autostart = QCheckBox()
+        self.chk_autostart.toggled.connect(self._autostart_toggle)
+        root.addWidget(self.chk_autostart)
+        self._autostart_timer = QTimer(self)
+        self._autostart_timer.setInterval(1000)
+        self._autostart_timer.timeout.connect(self._refresh_autostart)
+
         # --- lyrics cache location ---
         cache_box = QGroupBox()
         self.cache_box = cache_box
@@ -367,6 +376,7 @@ class SettingsDialog(QDialog):
         self.b_close.setText(t("btn_close"))
         self.b_open_root.setText(t("btn_open_root"))
         self.b_open_cache.setText(t("btn_open_cache"))
+        self.chk_autostart.setText(t("menu_autostart"))
         self.cache_box.setTitle(t("grp_cache_location"))
         self.b_cache_choose.setText(t("btn_cache_choose"))
         self.b_cache_default.setText(t("btn_cache_default"))
@@ -424,6 +434,22 @@ class SettingsDialog(QDialog):
     def _lock_toggle(self, value: bool) -> None:
         if not self._syncing:
             self.overlay.set_locked(value)
+
+    def _autostart_toggle(self, value: bool) -> None:
+        if not self._syncing:
+            self.overlay.set_autostart(value)
+            self._refresh_autostart()
+
+    def _refresh_autostart(self) -> None:
+        """Show whether the Startup shortcut exists (it may be changed from a menu)."""
+        enabled = autostart.is_enabled()
+        if self.chk_autostart.isChecked() != enabled:
+            was = self._syncing
+            self._syncing = True
+            try:
+                self.chk_autostart.setChecked(enabled)
+            finally:
+                self._syncing = was
 
     def _lang_changed(self, index: int) -> None:
         if not self._syncing and index >= 0:
@@ -697,6 +723,12 @@ class SettingsDialog(QDialog):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._refresh_autostart()
+        self._autostart_timer.start()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._autostart_timer.stop()
         if not self._height_restored:
             self._height_restored = True
             saved = getattr(self.overlay, "settings_win_height", 0)
@@ -734,6 +766,7 @@ class SettingsDialog(QDialog):
     def sync_from_overlay(self) -> None:
         o = self.overlay
         self._update_cache_label()
+        self._refresh_autostart()
         self._syncing = True
         try:
             self.retranslate()

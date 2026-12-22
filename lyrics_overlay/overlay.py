@@ -655,6 +655,9 @@ class LyricsOverlay(QWidget):
         act_auto.setChecked(autostart.is_enabled())
         act_auto.triggered.connect(self.set_autostart)
         menu.addAction(act_auto)
+        # Read the shortcut again whenever the menu opens, so a change made in the
+        # settings window (or outside the program) is shown correctly.
+        menu.aboutToShow.connect(lambda a=act_auto: a.setChecked(autostart.is_enabled()))
         menu.addSeparator()
         menu.addAction(t("menu_quit"), self.quit)
         return menu
@@ -759,6 +762,9 @@ class LyricsOverlay(QWidget):
         if not autostart.set_enabled(bool(value)):
             self.tray.showMessage(tr(self.language, "overlay_title"), tr(self.language, "menu_autostart"),
                                   QSystemTrayIcon.MessageIcon.Warning, 3000)
+        dlg = getattr(self, "settings_dialog", None)
+        if dlg is not None:
+            dlg._refresh_autostart()
 
     def set_lyrics_on(self, value: bool) -> None:
         self.lyrics_on = bool(value)
