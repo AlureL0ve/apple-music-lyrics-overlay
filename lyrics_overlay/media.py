@@ -2,6 +2,9 @@
 
 No extra Python packages are needed: Windows PowerShell 5.1 can talk to WinRT.
 The reader only reads; it never controls playback.
+Playback commands (previous / play-pause / next) are sent by a separate
+short-lived reader process that exits right after sending, so no extra
+permanent process is added. Commands only reach the Apple Music session.
 """
 from __future__ import annotations
 
@@ -233,3 +236,30 @@ class MediaWatcher:
             rate=float(data.get("rate") or 1.0),
             received_at=now,
         ))
+
+
+PLAYBACK_COMMANDS = ("prev", "toggle", "next")
+
+
+def _send_playback_command(action: str) -> None:
+    try:
+        if NATIVE.exists():
+            cmd = [str(NATIVE), "-Command", action]
+        else:
+            cmd = [
+                "powershell.exe", "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT),
+                "-Command", action,
+            ]
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW, timeout=10)
+    except Exception:
+        pass
+
+
+def send_playback_command(action: str) -> None:
+    """Send prev / toggle / next to Apple Music without blocking the overlay."""
+    if sys.platform != "win32" or action not in PLAYBACK_COMMANDS:
+        return
+    threading.Thread(target=_send_playback_command, args=(action,),
+                     name="smtc-command", daemon=True).start()

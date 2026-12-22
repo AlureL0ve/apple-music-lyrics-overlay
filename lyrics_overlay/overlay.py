@@ -22,7 +22,7 @@ from .i18n import DEFAULT_LANGUAGE, normalize, tr
 from .lrc import current_index
 from .lyrics import Lyrics, LyricsCache
 from .paths import app_dir
-from .media import MediaWatcher, NowPlaying
+from .media import MediaWatcher, NowPlaying, send_playback_command
 from .settings_dialog import SettingsDialog
 
 PROJECT_DIR = app_dir()
@@ -133,13 +133,26 @@ EDGE_GAP_RIGHT = 10.8  # gap from the right edge to the button click area (6 -> 
 EDGE_GAP_TOP = 9.0     # 5 -> 6 -> 9
 EDGE_GAP_BOTTOM = 9.0  # 5 -> 6 -> 9
 
+# Top of the lyric block: the block is moved up instead of being centred vertically,
+# so the gap above the first line is small. Kept above 0 so the outline is not clipped.
+TEXT_TOP = 0.0
+# Playback controls (scheme 3): previous, play/pause, next, centred near the bottom.
+PLAYBACK_BUTTONS = ("prev", "playpause", "next")
+PLAYBACK_SIZE = 21.0        # click area, about 20% smaller than the other buttons (26)
+PLAYBACK_GAP = 8.0
+# Unlock icon and playback icons are drawn about 20% smaller than the eye/lock/menu/close icons.
+SMALL_ICON_SCALE = 0.8
+UNLOCK_SIZE = 24            # click area, about 20% smaller than before (30)
+PLAYBACK_BOTTOM_GAP = 4.0  # click area to the bottom edge
+PLAYBACK_TEXT_GAP = 6.0    # space between the text and the playback click area
+
 
 def _icon_pen(alpha: int = 235) -> QPen:
     return QPen(QColor(255, 255, 255, alpha), ICON_STROKE, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
 
 
 def draw_icon(p: QPainter, name: str, cx: float, cy: float, alpha: int = 255,
-              lyrics_on: bool = True) -> None:
+              lyrics_on: bool = True, scale: float = 1.0) -> None:
     """Draw a small rounded white icon centred at (cx, cy).
 
     Fully opaque white strokes, a bit thicker than before, with a subtle dark
@@ -150,13 +163,13 @@ def draw_icon(p: QPainter, name: str, cx: float, cy: float, alpha: int = 255,
     p.setOpacity(1.0)
     _draw_icon_lines(p, name, cx, cy, outline_alpha, lyrics_on,
                      QPen(QColor(0, 0, 0, outline_alpha), ICON_STROKE + ICON_OUTLINE_EXTRA,
-                          Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    _draw_icon_lines(p, name, cx, cy, alpha, lyrics_on, _icon_pen(255))
+                          Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin), scale)
+    _draw_icon_lines(p, name, cx, cy, alpha, lyrics_on, _icon_pen(255), scale)
     p.restore()
 
 
 def _draw_icon_lines(p: QPainter, name: str, cx: float, cy: float, alpha: int = 255,
-                     lyrics_on: bool = True, pen: QPen | None = None) -> None:
+                     lyrics_on: bool = True, pen: QPen | None = None, scale: float = 1.0) -> None:
     """Draw a small thin-line white icon centred at (cx, cy), about 18 px.
 
     Theme B2 「幾何線條」 (square lock, three-line settings, thin ×), with the
@@ -169,7 +182,7 @@ def _draw_icon_lines(p: QPainter, name: str, cx: float, cy: float, alpha: int = 
     p.setPen(pen if pen is not None else _icon_pen(alpha))
     # Draw 10% smaller around the same centre (stroke scales too).
     p.translate(cx, cy)
-    p.scale(ICON_DRAW_SCALE, ICON_DRAW_SCALE)
+    p.scale(ICON_DRAW_SCALE * scale, ICON_DRAW_SCALE * scale)
     p.translate(-cx, -cy)
     if name == "power":
         # B3 eye: almond outline from two arcs, small circle pupil.
@@ -203,6 +216,28 @@ def _draw_icon_lines(p: QPainter, name: str, cx: float, cy: float, alpha: int = 
         d = 5.5
         p.drawLine(QPointF(cx - d, cy - d), QPointF(cx + d, cy + d))
         p.drawLine(QPointF(cx + d, cy - d), QPointF(cx - d, cy + d))
+    elif name in ("prev", "next", "play", "pause"):
+        # Thin-line playback icons: outlined triangles and bars, rounded joins.
+        def tri(direction: float) -> None:
+            # Outlined triangle pointing left (direction -1) or right (+1).
+            path = QPainterPath()
+            path.moveTo(cx - direction * r * 0.38, cy - r * 0.58)
+            path.lineTo(cx - direction * r * 0.38, cy + r * 0.58)
+            path.lineTo(cx + direction * r * 0.42, cy)
+            path.closeSubpath()
+            p.drawPath(path)
+
+        if name in ("prev", "next"):
+            direction = -1.0 if name == "prev" else 1.0
+            bx = cx + direction * r * 0.62   # bar on the side the triangle points to
+            p.drawLine(QPointF(bx, cy - r * 0.55), QPointF(bx, cy + r * 0.55))
+            tri(direction)
+        elif name == "play":
+            tri(1.0)
+        else:
+            for xx in (-0.28, 0.28):
+                x = cx + xx * r
+                p.drawLine(QPointF(x, cy - r * 0.55), QPointF(x, cy + r * 0.55))
     p.restore()
 
 
@@ -222,7 +257,7 @@ class UnlockButton(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setFixedSize(30, 30)  # click area unchanged, easy to click
+        self.setFixedSize(UNLOCK_SIZE, UNLOCK_SIZE)  # about 20% smaller than before (30)
         self.setToolTip(tr(overlay.language, "unlock_tip"))
         self.setCursor(Qt.PointingHandCursor)
         self._pressed = False
@@ -243,7 +278,7 @@ class UnlockButton(QWidget):
         # even where no line is drawn. It does not look like a background.
         p.fillRect(self.rect(), QColor(0, 0, 0, 1))
         draw_icon(p, "unlock", self.width() / 2, self.height() / 2,
-                  255 if self.underMouse() or self._pressed else 225)
+                  255 if self.underMouse() or self._pressed else 225, True, SMALL_ICON_SCALE)
         p.end()
 
     def mousePressEvent(self, event) -> None:
@@ -259,6 +294,78 @@ class UnlockButton(QWidget):
             if self.rect().contains(event.position().toPoint()):
                 self.overlay.set_locked(False)
             event.accept()
+
+
+class LockedPlaybackBar(QWidget):
+    """Separate always-on-top window with previous, play/pause and next, used while locked.
+
+    The overlay is click-through when locked, so these controls live in their own
+    small window (like the unlock icon) and stay clickable. Clicking them controls
+    Apple Music and does not unlock or move the overlay.
+    """
+
+    def __init__(self, overlay: "LyricsOverlay") -> None:
+        super().__init__(None)
+        self.overlay = overlay
+        self.setWindowFlags(
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setMouseTracking(True)
+        self._pressed: str | None = None
+        self._rects: dict[str, QRectF] = {}
+
+    def place(self) -> None:
+        o = self.overlay
+        rects = o._playback_rects()
+        left = min(r.left() for r in rects.values())
+        top = min(r.top() for r in rects.values())
+        right = max(r.right() for r in rects.values())
+        bottom = max(r.bottom() for r in rects.values())
+        self._rects = {n: r.translated(-left, -top) for n, r in rects.items()}
+        self.setGeometry(int(round(o.x() + left)), int(round(o.y() + top)),
+                         int(round(right - left)), int(round(bottom - top)))
+
+    def _at(self, pos) -> str | None:
+        for name, r in self._rects.items():
+            if r.contains(pos):
+                return name
+        return None
+
+    def paintEvent(self, event) -> None:
+        o = self.overlay
+        p = QPainter(self)
+        # Nearly invisible fill so the whole click area works, without looking like a background.
+        p.fillRect(self.rect(), QColor(0, 0, 0, 1))
+        from PySide6.QtGui import QCursor
+        hovered = self._at(self.mapFromGlobal(QCursor.pos()))
+        for name, r in self._rects.items():
+            alpha = 255 if hovered == name else 215
+            if self._pressed == name:
+                alpha = 160
+            if name == "playpause":
+                name = "pause" if o.playback_status == "Playing" else "play"
+            draw_icon(p, name, r.center().x(), r.center().y(), alpha, o.lyrics_on, SMALL_ICON_SCALE)
+        p.end()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._pressed = self._at(event.position())
+            self.update()
+            event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            btn = self._pressed
+            self._pressed = None
+            self.update()
+            if btn is not None and self._at(event.position()) == btn:
+                send_playback_command({"prev": "prev", "playpause": "toggle", "next": "next"}[btn])
+            event.accept()
+
+    def mouseMoveEvent(self, event) -> None:
+        self.update()
 
 
 def btn_rect_hidden(btn: QWidget):
@@ -355,6 +462,7 @@ class LyricsOverlay(QWidget):
         self._snap_anim.finished.connect(self._snap_anim_finished)
         self._hover = False
         self._pressed_button: str | None = None
+        self.playback_status = ""  # SMTC status, for the play/pause icon
         # Locked-state unlock icon: hidden unless the mouse is inside the overlay
         # and moving toward it.
         self._unlock_visible = False
@@ -408,6 +516,7 @@ class LyricsOverlay(QWidget):
 
         self.unlock_button = UnlockButton(self)
         self._update_unlock_button()
+        self.locked_playback = LockedPlaybackBar(self)
 
         self.watcher.start()
 
@@ -453,10 +562,38 @@ class LyricsOverlay(QWidget):
         self._sync_dialog()
         self.update()
 
+    def _playback_rects(self) -> dict[str, QRectF]:
+        """Previous, play/pause and next, centred near the bottom edge."""
+        size = PLAYBACK_SIZE
+        gap = PLAYBACK_GAP
+        row = len(PLAYBACK_BUTTONS) * size + (len(PLAYBACK_BUTTONS) - 1) * gap
+        x = (self.width() - row) / 2
+        y = self.height() - size - PLAYBACK_BOTTOM_GAP
+        rects = {}
+        for n in PLAYBACK_BUTTONS:
+            rects[n] = QRectF(x, y, size, size)
+            x += size + gap
+        # Narrow window with the buttons at the bottom right or stacked on the right:
+        # move the row left so it does not sit under those buttons.
+        others = list(self._button_rects().values())
+        band_top = y - 2
+        blocking = [o for o in others if o.bottom() > band_top and o.top() < y + size + 2]
+        if blocking:
+            limit = min(o.left() for o in blocking) - 4
+            right = max(r.right() for r in rects.values())
+            if right > limit:
+                shift = right - limit
+                for n in rects:
+                    rects[n].translate(-shift, 0)
+        return rects
+
     def _button_at(self, pos) -> str | None:
         if not self._controls_visible():
             return None
         for name, r in self._button_rects().items():
+            if r.contains(pos):
+                return name
+        for name, r in self._playback_rects().items():
             if r.contains(pos):
                 return name
         return None
@@ -576,6 +713,7 @@ class LyricsOverlay(QWidget):
         self._update_tray_tip()
         self._sync_dialog()
         self._update_unlock_button()
+        self._update_locked_playback()
         self.update()
         if self.locked:
             t = lambda key, **kw: tr(self.language, key, **kw)
@@ -656,15 +794,38 @@ class LyricsOverlay(QWidget):
         if self._unlock_visible and now - self._unlock_last_toward > 1.5:
             self._set_unlock_visible(False)
 
+    def _update_locked_playback(self) -> None:
+        """While locked, show the playback controls while the mouse is over the overlay."""
+        bar = getattr(self, "locked_playback", None)
+        if bar is None:
+            return
+        if self.locked and self.isVisible():
+            from PySide6.QtGui import QCursor
+            show = self.frameGeometry().contains(QCursor.pos())
+        else:
+            show = False
+        if show:
+            bar.place()
+            if not bar.isVisible():
+                bar.show()
+            bar.raise_()
+            bar.update()
+        elif bar.isVisible():
+            bar.hide()
+
     def moveEvent(self, event) -> None:
         super().moveEvent(event)
         if getattr(self, "unlock_button", None) is not None and self.locked:
             self.unlock_button.place()
+        if getattr(self, "locked_playback", None) is not None and self.locked_playback.isVisible():
+            self.locked_playback.place()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if getattr(self, "unlock_button", None) is not None and self.locked:
             self.unlock_button.place()
+        if getattr(self, "locked_playback", None) is not None and self.locked_playback.isVisible():
+            self.locked_playback.place()
 
     def _apply_click_through(self) -> None:
         if sys.platform != "win32":
@@ -896,6 +1057,7 @@ class LyricsOverlay(QWidget):
             self._unregister_hotkey()
         self.tray.hide()
         self.unlock_button.hide()
+        self.locked_playback.hide()
         QApplication.quit()
 
     def _save(self) -> None:
@@ -979,8 +1141,25 @@ class LyricsOverlay(QWidget):
         heights = [QFontMetrics(self._font(role)).height() * 1.12 for _, role in blocks]
         return blocks, heights
 
+    def _text_top(self) -> float:
+        """Top of the lyric block: near the top edge, or below the centred top buttons."""
+        top = TEXT_TOP
+        reserve = self._top_reserve()
+        if reserve > 0 and top < reserve:
+            top = reserve
+        return top
+
+    def _bottom_reserve(self) -> float:
+        """Space kept free at the bottom for the playback controls.
+
+        Always reserved (also while the controls are hidden), so the lyrics and the
+        album line never move or get covered when the controls appear on hover.
+        """
+        return PLAYBACK_BOTTOM_GAP + PLAYBACK_SIZE + PLAYBACK_TEXT_GAP
+
     def _needed_height(self) -> int:
-        """Window height needed so the text shown now is fully visible (incl. outline)."""
+        """Window height needed so the text shown now is fully visible (incl. outline)
+        and stays clear of the playback controls at the bottom."""
         if not self.lyrics_on:
             return 0
         blocks, heights = self._content_blocks()
@@ -989,12 +1168,8 @@ class LyricsOverlay(QWidget):
         total = sum(heights)
         # The outline stroke is drawn around the glyphs and can extend past the line box.
         stroke = 4.5 * self.font_scale
-        pad = 6 + stroke / 2 + 2
-        reserve = self._top_reserve()
-        if reserve > 0:
-            # Text is moved below the centred buttons: keep it fully visible there.
-            return int(math.ceil(max(total + 2 * pad, reserve + total + pad)))
-        return int(math.ceil(total + 2 * pad))
+        bottom_pad = stroke / 2 + 1
+        return int(math.ceil(self._text_top() + total + bottom_pad + self._bottom_reserve()))
 
     def _return_to_anchor(self) -> None:
         if self._auto_expanded and self._anchor_y is not None and self.y() != self._anchor_y:
@@ -1128,6 +1303,8 @@ class LyricsOverlay(QWidget):
             self.raise_()
             if self.locked and self.unlock_button.isVisible():
                 self.unlock_button.raise_()
+            if self.locked and self.locked_playback.isVisible():
+                self.locked_playback.raise_()
             self._keep_settings_above()
 
     def _keep_settings_above(self) -> None:
@@ -1183,7 +1360,9 @@ class LyricsOverlay(QWidget):
             btn = self._pressed_button
             self._pressed_button = None
             if self._button_at(event.position()) == btn:
-                if btn == "power":
+                if btn in PLAYBACK_BUTTONS:
+                    send_playback_command({"prev": "prev", "playpause": "toggle", "next": "next"}[btn])
+                elif btn == "power":
                     self.set_lyrics_on(not self.lyrics_on)
                 elif btn == "lock":
                     self.set_locked(True)
@@ -1229,6 +1408,8 @@ class LyricsOverlay(QWidget):
     def tick(self) -> None:
         if self.locked and self.isVisible():
             self._track_unlock_button()
+        if self.isVisible():
+            self._update_locked_playback()
         # Keep hover state correct even if enter/leave events were missed.
         if not self.locked and self.isVisible():
             from PySide6.QtGui import QCursor
@@ -1239,6 +1420,13 @@ class LyricsOverlay(QWidget):
                 self.update()
 
         snap = self.watcher.snapshot()
+        status = snap.status if snap.has_session else ""
+        if status != self.playback_status:
+            self.playback_status = status
+            self.update()
+            bar = getattr(self, "locked_playback", None)
+            if bar is not None and bar.isVisible():
+                bar.update()
         header = ""
         rows: list[tuple[str, str]]
         key_is_current = False
@@ -1424,6 +1612,14 @@ class LyricsOverlay(QWidget):
             if self._pressed_button == name:
                 alpha = 160
             draw_icon(p, name, r.center().x(), r.center().y(), alpha, self.lyrics_on)
+        for name, r in self._playback_rects().items():
+            alpha = 255 if hovered == name else 215
+            if self._pressed_button == name:
+                alpha = 160
+            if name == "playpause":
+                # Pause while playing, play otherwise (paused, stopped, or unknown).
+                name = "pause" if self.playback_status == "Playing" else "play"
+            draw_icon(p, name, r.center().x(), r.center().y(), alpha, self.lyrics_on, SMALL_ICON_SCALE)
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -1452,15 +1648,13 @@ class LyricsOverlay(QWidget):
             max_width = self.width() - margin * 2
             blocks, heights = self._content_blocks()
             total = sum(heights)
-            y = max(6.0, (self.height() - total) / 2)
-            reserve = self._top_reserve()
-            if reserve > 0 and y < reserve:
-                y = reserve
+            # Moved up towards the top edge (was vertically centred).
+            y = self._text_top()
             for (text, role), h in zip(blocks, heights):
                 self._draw_text(p, QRectF(margin, y, max_width, h), text, role)
                 y += h
         elif hover_hint:
-            hy = self.height() / 2 - 16
+            hy = (self.height() - self._bottom_reserve()) / 2 - 16
             reserve = self._top_reserve()
             if reserve > 0 and hy < reserve:
                 hy = reserve
@@ -1479,6 +1673,7 @@ class LyricsOverlay(QWidget):
     def closeEvent(self, event) -> None:
         self._save()
         self.unlock_button.hide()
+        self.locked_playback.hide()
         self.watcher.stop()
         self.cache.clear()
         super().closeEvent(event)

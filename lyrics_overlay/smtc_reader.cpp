@@ -2,6 +2,8 @@
 // Reads the Windows "now playing" session (SMTC) and prints one JSON line per poll,
 // in the same format as the PowerShell reader. Read-only: it never controls playback.
 // Usage: smtc_reader.exe [-IntervalMs 500] [-Once]
+// Playback control (one-shot): smtc_reader.exe -Command prev|toggle|next
+// Sends the command only to the Apple Music session, then exits.
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -148,15 +150,70 @@ std::string raw_field(const char* name, std::string const& value, bool comma = t
 
 }  // namespace
 
+int run_command(std::wstring cmd) {
+    for (auto& ch : cmd) ch = static_cast<wchar_t>(towlower(ch));
+    try {
+        auto manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+        GlobalSystemMediaTransportControlsSession session{ nullptr };
+        auto sessions = manager.GetSessions();
+        for (auto const& s : sessions) {
+            if (like_apple_music_win(std::wstring(s.SourceAppUserModelId()))) { session = s; break; }
+        }
+        if (!session) {
+            for (auto const& s : sessions) {
+                if (like_apple_music(std::wstring(s.SourceAppUserModelId()))) { session = s; break; }
+            }
+        }
+        // No fallback to another app's session: controls only ever reach Apple Music.
+        if (!session) {
+            emit_line("{\"ok\":true,\"session\":false,\"sent\":false}");
+            return 0;
+        }
+        bool sent = false;
+        if (cmd == L"prev") sent = session.TrySkipPreviousAsync().get();
+        else if (cmd == L"next") sent = session.TrySkipNextAsync().get();
+        else if (cmd == L"toggle") sent = session.TryTogglePlayPauseAsync().get();
+        else {
+            emit_line("{\"ok\":false,\"error\":\"unknown command\"}");
+            return 2;
+        }
+        std::string out = "{";
+        out += raw_field("ok", "true");
+        out += raw_field("session", "true");
+        out += raw_field("sent", sent ? "true" : "false");
+        out += field("app", utf8(session.SourceAppUserModelId()), false);
+        out += "}";
+        emit_line(out);
+        return 0;
+    } catch (winrt::hresult_error const& e) {
+        std::string out = "{";
+        out += raw_field("ok", "false");
+        out += field("error", utf8(e.message()), false);
+        out += "}";
+        emit_line(out);
+        return 1;
+    } catch (...) {
+        emit_line("{\"ok\":false,\"error\":\"unknown error\"}");
+        return 1;
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     int interval = 500;
     bool once = false;
+    std::wstring command;
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
         std::wstring low = a;
         for (auto& ch : low) ch = static_cast<wchar_t>(towlower(ch));
         if (low == L"-intervalms" && i + 1 < argc) interval = _wtoi(argv[++i]);
         else if (low == L"-once") once = true;
+        else if (low == L"-command" && i + 1 < argc) command = argv[++i];
+    }
+    if (!command.empty()) {
+        _setmode(_fileno(stdout), _O_BINARY);
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        return run_command(command);
     }
     _setmode(_fileno(stdout), _O_BINARY);
 

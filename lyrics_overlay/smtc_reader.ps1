@@ -1,9 +1,11 @@
 # Reads the Windows "now playing" session (SMTC) and prints one JSON line per poll.
 # Read-only: it never controls or changes playback.
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File smtc_reader.ps1 [-IntervalMs 500] [-Once]
+# Playback control (one-shot, Apple Music session only): ... -File smtc_reader.ps1 -Command prev|toggle|next
 param(
     [int]$IntervalMs = 500,
-    [switch]$Once
+    [switch]$Once,
+    [string]$Command = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,6 +31,31 @@ $manager = $null
 function Emit($obj) {
     [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress -Depth 3))
     [Console]::Out.Flush()
+}
+
+if ($Command -ne '') {
+    try {
+        $manager = Await ($mgrType::RequestAsync()) $mgrType
+        $sessions = @($manager.GetSessions())
+        $session = $sessions | Where-Object { $_.SourceAppUserModelId -like 'AppleInc.AppleMusicWin*' } | Select-Object -First 1
+        if ($null -eq $session) { $session = $sessions | Where-Object { $_.SourceAppUserModelId -like '*AppleMusic*' } | Select-Object -First 1 }
+        if ($null -eq $session) {
+            Emit @{ ok = $true; session = $false; sent = $false }
+            exit 0
+        }
+        switch ($Command.ToLower()) {
+            'prev'   { $sent = [bool](Await ($session.TrySkipPreviousAsync()) ([bool])) }
+            'next'   { $sent = [bool](Await ($session.TrySkipNextAsync()) ([bool])) }
+            'toggle' { $sent = [bool](Await ($session.TryTogglePlayPauseAsync()) ([bool])) }
+            default  { Emit @{ ok = $false; error = 'unknown command' }; exit 2 }
+        }
+        Emit @{ ok = $true; session = $true; sent = $sent; app = [string]$session.SourceAppUserModelId }
+        exit 0
+    }
+    catch {
+        Emit @{ ok = $false; error = [string]$_.Exception.Message }
+        exit 1
+    }
 }
 
 while ($true) {
