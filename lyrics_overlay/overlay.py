@@ -22,6 +22,7 @@ from .i18n import DEFAULT_LANGUAGE, normalize, tr
 from .lrc import current_index
 from .lyrics import Lyrics, LyricsCache
 from .paths import app_dir
+from . import autostart
 from .media import MediaWatcher, NowPlaying, send_playback_command
 from .settings_dialog import SettingsDialog
 
@@ -644,6 +645,11 @@ class LyricsOverlay(QWidget):
         menu.addSeparator()
         menu.addAction(t("menu_reset_pos"), self.reset_position)
         menu.addSeparator()
+        act_auto = QAction(t("menu_autostart"), menu, checkable=True)
+        act_auto.setChecked(autostart.is_enabled())
+        act_auto.triggered.connect(self.set_autostart)
+        menu.addAction(act_auto)
+        menu.addSeparator()
         menu.addAction(t("menu_quit"), self.quit)
         return menu
 
@@ -668,6 +674,12 @@ class LyricsOverlay(QWidget):
         self.tray.setToolTip(tip)
 
     # ---------- actions ----------
+    def set_autostart(self, value: bool) -> None:
+        """Menu toggle: create or remove the shortcut in the user Startup folder."""
+        if not autostart.set_enabled(bool(value)):
+            self.tray.showMessage(tr(self.language, "overlay_title"), tr(self.language, "menu_autostart"),
+                                  QSystemTrayIcon.MessageIcon.Warning, 3000)
+
     def set_lyrics_on(self, value: bool) -> None:
         self.lyrics_on = bool(value)
         self._save()
