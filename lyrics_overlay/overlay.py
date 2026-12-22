@@ -361,7 +361,7 @@ class LockedPlaybackBar(QWidget):
             self._pressed = None
             self.update()
             if btn is not None and self._at(event.position()) == btn:
-                send_playback_command({"prev": "prev", "playpause": "toggle", "next": "next"}[btn])
+                self.overlay.playback_command(btn)
             event.accept()
 
     def mouseMoveEvent(self, event) -> None:
@@ -702,6 +702,24 @@ class LyricsOverlay(QWidget):
         self.snap_distance = min(32, max(1, int(value)))
         self._save()
         self._sync_dialog()
+
+    def playback_command(self, btn: str) -> None:
+        """Previous / play-pause / next from either the overlay buttons or the locked bar."""
+        action = {"prev": "prev", "playpause": "toggle", "next": "next"}.get(btn)
+        if action is None:
+            return
+        if action == "toggle" and self.playback_status in ("Playing", "Paused"):
+            # Show the expected icon immediately; the reader's next report confirms it.
+            self.playback_status = "Paused" if self.playback_status == "Playing" else "Playing"
+            self._optimistic_until = time.monotonic() + 1.5
+            self.update()
+            bar = getattr(self, "locked_playback", None)
+            if bar is not None and bar.isVisible():
+                bar.update()
+        else:
+            # Track change requested by the user: accept the new song without the usual wait.
+            self._skip_fast_until = time.time() + 4.0
+        send_playback_command(action, self.watcher)
 
     def toggle_lock(self) -> None:
         self.set_locked(not self.locked)
@@ -1361,7 +1379,7 @@ class LyricsOverlay(QWidget):
             self._pressed_button = None
             if self._button_at(event.position()) == btn:
                 if btn in PLAYBACK_BUTTONS:
-                    send_playback_command({"prev": "prev", "playpause": "toggle", "next": "next"}[btn])
+                    self.playback_command(btn)
                 elif btn == "power":
                     self.set_lyrics_on(not self.lyrics_on)
                 elif btn == "lock":
@@ -1421,6 +1439,12 @@ class LyricsOverlay(QWidget):
 
         snap = self.watcher.snapshot()
         status = snap.status if snap.has_session else ""
+        if (status != self.playback_status and time.monotonic() < getattr(self, "_optimistic_until", 0.0)
+                and status in ("Playing", "Paused")):
+            # Still the old state reported before the command took effect: keep the expected icon.
+            status = self.playback_status
+        elif status == self.playback_status:
+            self._optimistic_until = 0.0
         if status != self.playback_status:
             self.playback_status = status
             self.update()
@@ -1444,7 +1468,8 @@ class LyricsOverlay(QWidget):
                 if self._candidate_key != key:
                     self._candidate_key = key
                     self._pending_since = time.time()
-                elif time.time() - self._pending_since >= 0.6 or self.song_key is None:
+                elif (time.time() - self._pending_since >= 0.6 or self.song_key is None
+                      or time.time() < getattr(self, "_skip_fast_until", 0.0)):
                     self.song_key = key
                     self.lyrics = None
                     self._request_lyrics(key, snap)

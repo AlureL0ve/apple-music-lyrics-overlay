@@ -2,9 +2,12 @@
 
 No extra Python packages are needed: Windows PowerShell 5.1 can talk to WinRT.
 The reader only reads; it never controls playback.
-Playback commands (previous / play-pause / next) are sent by a separate
-short-lived reader process that exits right after sending, so no extra
-permanent process is added. Commands only reach the Apple Music session.
+Playback commands (previous / play-pause / next) are written to the stdin of
+the already running native reader, which sends them to Apple Music and reports
+the new state right away. Starting a new process for every click made the
+controls react late. If the native reader is not available, a short-lived
+PowerShell process sends the command instead. Commands only reach the Apple
+Music session.
 """
 from __future__ import annotations
 
@@ -141,6 +144,8 @@ class MediaWatcher:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._job = _KillOnCloseJob()
+        self._stdin_ok = False
+        self._write_lock = threading.Lock()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="smtc-reader", daemon=True)
@@ -154,6 +159,21 @@ class MediaWatcher:
                 proc.terminate()
             except OSError:
                 pass
+
+    def send_command(self, action: str) -> bool:
+        """Send prev / toggle / next through the running native reader. False if not possible."""
+        if action not in PLAYBACK_COMMANDS or not self._stdin_ok:
+            return False
+        proc = self._proc
+        if proc is None or proc.poll() is not None or proc.stdin is None:
+            return False
+        try:
+            with self._write_lock:
+                proc.stdin.write(action + "\n")
+                proc.stdin.flush()
+            return True
+        except (OSError, ValueError, TypeError):
+            return False
 
     def snapshot(self) -> NowPlaying:
         with self._lock:
@@ -182,12 +202,13 @@ class MediaWatcher:
                     cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
-                    stdin=subprocess.DEVNULL,
+                    stdin=subprocess.PIPE if use_native else subprocess.DEVNULL,
                     creationflags=CREATE_NO_WINDOW,
                     encoding="utf-8",
                     errors="replace",
                 )
                 self._job.add(self._proc)
+                self._stdin_ok = bool(use_native and self._proc.stdin is not None)
                 assert self._proc.stdout is not None
                 started = time.monotonic()
                 got_line = False
@@ -257,9 +278,11 @@ def _send_playback_command(action: str) -> None:
         pass
 
 
-def send_playback_command(action: str) -> None:
+def send_playback_command(action: str, watcher: "MediaWatcher | None" = None) -> None:
     """Send prev / toggle / next to Apple Music without blocking the overlay."""
     if sys.platform != "win32" or action not in PLAYBACK_COMMANDS:
+        return
+    if watcher is not None and watcher.send_command(action):
         return
     threading.Thread(target=_send_playback_command, args=(action,),
                      name="smtc-command", daemon=True).start()

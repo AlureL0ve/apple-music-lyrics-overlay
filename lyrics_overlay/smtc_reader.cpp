@@ -16,8 +16,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <iostream>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace winrt;
 using namespace winrt::Windows::Media::Control;
@@ -148,6 +151,53 @@ std::string raw_field(const char* name, std::string const& value, bool comma = t
     return out;
 }
 
+// Commands (prev / toggle / next) written as lines to stdin by the overlay.
+// Handled by the already running reader, so no new process is started per click.
+std::mutex g_cmd_mutex;
+std::vector<std::wstring> g_cmds;
+bool g_stdin_closed = false;
+
+void stdin_thread() {
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        std::wstring cmd(line.begin(), line.end());
+        for (auto& ch : cmd) ch = static_cast<wchar_t>(towlower(ch));
+        if (cmd == L"prev" || cmd == L"next" || cmd == L"toggle") {
+            std::lock_guard<std::mutex> lock(g_cmd_mutex);
+            g_cmds.push_back(cmd);
+        }
+    }
+    std::lock_guard<std::mutex> lock(g_cmd_mutex);
+    g_stdin_closed = true;
+}
+
+std::vector<std::wstring> take_commands() {
+    std::lock_guard<std::mutex> lock(g_cmd_mutex);
+    std::vector<std::wstring> out;
+    out.swap(g_cmds);
+    return out;
+}
+
+// Send one command to the Apple Music session only. Returns false if there is none.
+bool send_to_apple_music(GlobalSystemMediaTransportControlsSessionManager const& manager, std::wstring const& cmd) {
+    GlobalSystemMediaTransportControlsSession session{ nullptr };
+    auto sessions = manager.GetSessions();
+    for (auto const& s : sessions) {
+        if (like_apple_music_win(std::wstring(s.SourceAppUserModelId()))) { session = s; break; }
+    }
+    if (!session) {
+        for (auto const& s : sessions) {
+            if (like_apple_music(std::wstring(s.SourceAppUserModelId()))) { session = s; break; }
+        }
+    }
+    if (!session) return false;
+    if (cmd == L"prev") session.TrySkipPreviousAsync().get();
+    else if (cmd == L"next") session.TrySkipNextAsync().get();
+    else if (cmd == L"toggle") session.TryTogglePlayPauseAsync().get();
+    return true;
+}
+
 }  // namespace
 
 int run_command(std::wstring cmd) {
@@ -219,9 +269,32 @@ int wmain(int argc, wchar_t** argv) {
 
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
+    if (!once) {
+        std::thread(stdin_thread).detach();
+    }
+
     GlobalSystemMediaTransportControlsSessionManager manager{ nullptr };
+    auto fast_until = std::chrono::steady_clock::now();
 
     for (;;) {
+        // Handle pending commands first, then report the new state right away.
+        auto cmds = take_commands();
+        bool did_command = false;
+        for (auto const& cmd : cmds) {
+            try {
+                if (!manager) manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+                send_to_apple_music(manager, cmd);
+                did_command = true;
+            } catch (...) {
+                manager = nullptr;
+            }
+        }
+        if (did_command) {
+            // Apple Music updates its state shortly after the command; poll quickly for a moment.
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            fast_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        }
+
         try {
             if (!manager) {
                 manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
@@ -276,7 +349,18 @@ int wmain(int argc, wchar_t** argv) {
             emit_line("{\"ok\":false,\"error\":\"unknown error\"}");
         }
         if (once) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(interval));
+        int slice = 15;
+        int waited = 0;
+        int target = interval;
+        if (std::chrono::steady_clock::now() < fast_until) target = 50;
+        while (waited < target) {
+            {
+                std::lock_guard<std::mutex> lock(g_cmd_mutex);
+                if (!g_cmds.empty()) break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(slice));
+            waited += slice;
+        }
     }
     return 0;
 }
