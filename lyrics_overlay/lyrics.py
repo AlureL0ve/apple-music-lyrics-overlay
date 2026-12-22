@@ -136,10 +136,19 @@ def fetch_lyrics(title: str, artist: str, album: str = "", duration: float = 0.0
     return fallback_plain or Lyrics(found=False)
 
 
+def _is_cache_file(path: Path) -> bool:
+    """True for files written by LyricsCache (name ends with '-' and 16 hex digits)."""
+    stem = path.stem
+    tail = stem[-16:]
+    return len(stem) > 17 and stem[-17] == "-" and all(c in "0123456789abcdef" for c in tail)
+
+
 class LyricsCache:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self.folder.mkdir(parents=True, exist_ok=True)
+        self._written: set[Path] = set()
+        self.owned_only = False  # True in a folder chosen by the user: clear only our own files
 
     def _path(self, title: str, artist: str, duration: float) -> Path:
         key = f"{_norm(artist)}|{_norm(title)}|{int(round(duration or 0))}"
@@ -169,16 +178,35 @@ class LyricsCache:
             }, ensure_ascii=False, indent=1), encoding="utf-8")
         except OSError:
             pass
+        else:
+            self._written.add(path)
         return lyr
 
+    def set_folder(self, folder: Path) -> None:
+        """Use another folder from now on. Fails (raises OSError) if it cannot be created."""
+        folder.mkdir(parents=True, exist_ok=True)
+        probe = folder / ".lyrics_overlay_write_test"
+        probe.write_text("", encoding="utf-8")
+        probe.unlink()
+        self.folder = folder
+
     def clear(self) -> None:
-        """Delete the cached lyric files (only files inside the lyrics cache folder)."""
+        """Delete the cached lyric files (only files inside the lyrics cache folder).
+
+        In a folder chosen by the user only the files written by this program are
+        removed, never other files that happen to be there.
+        """
         try:
-            files = list(self.folder.glob("*.json"))
+            if self.owned_only:
+                files = [f for f in self._written if f.parent == self.folder]
+                files += [f for f in self.folder.glob("*.json") if _is_cache_file(f)]
+            else:
+                files = list(self.folder.glob("*.json"))
         except OSError:
             return
-        for f in files:
+        for f in set(files):
             try:
                 f.unlink()
             except OSError:
                 pass
+        self._written.clear()

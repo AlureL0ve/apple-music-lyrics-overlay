@@ -263,6 +263,25 @@ class SettingsDialog(QDialog):
         folders.addStretch(1)
         root.addLayout(folders)
 
+        # --- lyrics cache location ---
+        cache_box = QGroupBox()
+        self.cache_box = cache_box
+        cache_lay = QVBoxLayout(cache_box)
+        self.lbl_cache_dir = QLabel()
+        self.lbl_cache_dir.setWordWrap(True)
+        self.lbl_cache_dir.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        cache_lay.addWidget(self.lbl_cache_dir)
+        cache_btns = QHBoxLayout()
+        self.b_cache_choose = QPushButton()
+        self.b_cache_choose.clicked.connect(self.overlay.choose_cache_dir)
+        self.b_cache_default = QPushButton()
+        self.b_cache_default.clicked.connect(self.overlay.reset_cache_dir)
+        cache_btns.addWidget(self.b_cache_choose)
+        cache_btns.addWidget(self.b_cache_default)
+        cache_btns.addStretch(1)
+        cache_lay.addLayout(cache_btns)
+        root.addWidget(cache_box)
+
         note = QLabel()
         self.note_saved = note
         root.addWidget(note)
@@ -348,6 +367,9 @@ class SettingsDialog(QDialog):
         self.b_close.setText(t("btn_close"))
         self.b_open_root.setText(t("btn_open_root"))
         self.b_open_cache.setText(t("btn_open_cache"))
+        self.cache_box.setTitle(t("grp_cache_location"))
+        self.b_cache_choose.setText(t("btn_cache_choose"))
+        self.b_cache_default.setText(t("btn_cache_default"))
         self.note_saved.setText(t("note_saved"))
         for spin, step, unit in ((self.spn_size, 5, "%"), (self.spn_w, 10, "px"), (self.spn_h, 10, "px"),
                                  (self.spn_bg, 5, "%"), (self.spn_snap, 1, "px")):
@@ -591,7 +613,7 @@ class SettingsDialog(QDialog):
     def _open_folder(self, cache: bool) -> None:
         import os
         from .overlay import PROJECT_DIR, CACHE_DIR
-        folder = CACHE_DIR if cache else PROJECT_DIR
+        folder = self.overlay.lyrics_cache_in_use() if cache else PROJECT_DIR
         folder.mkdir(parents=True, exist_ok=True)
         if sys.platform == "win32":
             os.startfile(str(folder))
@@ -698,8 +720,20 @@ class SettingsDialog(QDialog):
         QTimer.singleShot(0, self._fix_layout)
 
     # ---------- from overlay to dialog ----------
+    def _update_cache_label(self) -> None:
+        o = self.overlay
+        t = lambda key, **kw: tr(o.language, key, **kw)
+        text = t("lbl_cache_current", path=str(o.lyrics_cache_in_use()))
+        if o.cache_fallback:
+            text += "\n" + t("lbl_cache_fallback", path=o.cache_dir_setting)
+        elif not o.cache_dir_setting:
+            text += "\n" + t("lbl_cache_is_default")
+        self.lbl_cache_dir.setText(text)
+        self.b_cache_default.setEnabled(bool(o.cache_dir_setting))
+
     def sync_from_overlay(self) -> None:
         o = self.overlay
+        self._update_cache_label()
         self._syncing = True
         try:
             self.retranslate()

@@ -476,7 +476,13 @@ class LyricsOverlay(QWidget):
         self._last_drawn = None
 
         self.watcher = MediaWatcher()
-        self.cache = LyricsCache(CACHE_DIR / "lyrics")
+        self.default_lyrics_dir = CACHE_DIR / "lyrics"
+        self.cache = LyricsCache(self.default_lyrics_dir)
+        # Custom cache folder chosen by the user ("" = default). Falls back to the default
+        # if that folder is missing or not writable.
+        self.cache_dir_setting = str(self.settings.get("lyrics_cache_dir", "") or "")
+        self.cache_fallback = False
+        self._apply_cache_dir()
         # Lyric files are not kept between runs: remove leftovers from an abnormal close.
         self.cache.clear()
         self.song_key: tuple | None = None
@@ -674,6 +680,80 @@ class LyricsOverlay(QWidget):
         self.tray.setToolTip(tip)
 
     # ---------- actions ----------
+    # ---------- lyrics cache location ----------
+    def lyrics_cache_in_use(self) -> Path:
+        return self.cache.folder
+
+    def _folder_usable(self, folder: Path) -> bool:
+        try:
+            if not folder.is_dir():
+                return False
+            probe = folder / ".lyrics_overlay_write_test"
+            probe.write_text("", encoding="utf-8")
+            probe.unlink()
+            return True
+        except OSError:
+            return False
+
+    def _apply_cache_dir(self) -> None:
+        """Point the lyrics cache at the chosen folder, or at the default if it cannot be used."""
+        chosen = self.cache_dir_setting.strip()
+        target = self.default_lyrics_dir
+        self.cache_fallback = False
+        if chosen:
+            folder = Path(chosen)
+            if self._folder_usable(folder):
+                target = folder
+            else:
+                self.cache_fallback = True
+        if target != self.cache.folder:
+            try:
+                self.cache.set_folder(target)
+            except OSError:
+                self.cache_fallback = bool(chosen)
+                if self.cache.folder != self.default_lyrics_dir:
+                    try:
+                        self.cache.set_folder(self.default_lyrics_dir)
+                    except OSError:
+                        pass
+        self.cache.owned_only = self.cache.folder != self.default_lyrics_dir
+
+    def set_cache_dir(self, folder: str | None) -> bool:
+        """Choose a folder for the lyrics cache, or None to go back to the default.
+
+        Returns False if the chosen folder cannot be used (nothing is changed then).
+        """
+        if folder:
+            path = Path(folder)
+            if not self._folder_usable(path):
+                return False
+            new_setting = str(path)
+        else:
+            new_setting = ""
+        old_folder = self.cache.folder
+        self.cache.clear()  # the old location is emptied, as when the overlay closes
+        self.cache_dir_setting = new_setting
+        self.settings["lyrics_cache_dir"] = new_setting
+        self._apply_cache_dir()
+        self._save()
+        save_settings(self.settings)  # _save skips writing when only this key changed
+        self.song_key = None  # reload the current song's lyrics into the new folder
+        self._candidate_key = None
+        self._sync_dialog()
+        return True
+
+    def choose_cache_dir(self) -> None:
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        start = str(self.cache.folder if self.cache.folder.is_dir() else self.default_lyrics_dir)
+        folder = QFileDialog.getExistingDirectory(None, tr(self.language, "cache_choose_title"), start)
+        if not folder:
+            return
+        if not self.set_cache_dir(folder):
+            QMessageBox.warning(None, tr(self.language, "overlay_title"), tr(self.language, "cache_not_writable"))
+
+    def reset_cache_dir(self) -> None:
+        self.set_cache_dir(None)
+
     def set_autostart(self, value: bool) -> None:
         """Menu toggle: create or remove the shortcut in the user Startup folder."""
         if not autostart.set_enabled(bool(value)):
