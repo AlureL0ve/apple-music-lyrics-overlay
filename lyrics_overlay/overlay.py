@@ -24,7 +24,6 @@ from .lyrics import Lyrics, LyricsCache
 from .paths import app_dir
 from . import autostart
 from .media import MediaWatcher, NowPlaying, send_playback_command
-from .settings_dialog import SettingsDialog
 
 PROJECT_DIR = app_dir()
 CACHE_DIR = PROJECT_DIR / "cache"
@@ -377,6 +376,7 @@ def btn_rect_hidden(btn: QWidget):
 
 class LyricsOverlay(QWidget):
     lyrics_ready = Signal(object, object)  # song key, Lyrics
+    apple_lyrics_ready = Signal(object, object)  # song key, Lyrics or None
 
     def __init__(self) -> None:
         super().__init__()
@@ -492,8 +492,11 @@ class LyricsOverlay(QWidget):
         self._candidate_key: tuple | None = None
 
         self.lyrics_ready.connect(self._on_lyrics_ready)
+        self.apple_lyrics_ready.connect(self._on_apple_lyrics_ready)
+        self._apple_checking = False
+        self._apple_checked_at = 0.0
 
-        self.settings_dialog: SettingsDialog | None = None
+        self.settings_dialog = None  # lazily created SettingsDialog
         self.hotkey_ok = False
 
         self.tray = QSystemTrayIcon(make_icon(), self)
@@ -516,6 +519,10 @@ class LyricsOverlay(QWidget):
         # After startup allocations settle, drop unused resident pages.
         # Private bytes stay the same; the working set falls until those pages are used again.
         QTimer.singleShot(8000, self._trim_working_set)
+        self._mem_trim_timer = QTimer(self)
+        self._mem_trim_timer.setInterval(60000)
+        self._mem_trim_timer.timeout.connect(self._trim_working_set)
+        self._mem_trim_timer.start()
 
         self.top_timer = QTimer(self)
         self.top_timer.timeout.connect(self._reassert_top)
@@ -1067,6 +1074,7 @@ class LyricsOverlay(QWidget):
 
     def open_settings(self) -> None:
         if self.settings_dialog is None:
+            from .settings_dialog import SettingsDialog
             self.settings_dialog = SettingsDialog(self)
         self._sync_dialog()
         self.settings_dialog.show()
@@ -1520,6 +1528,37 @@ class LyricsOverlay(QWidget):
         self.lyrics = lyr
         self.lyrics_state = "error" if lyr.error else "ready"
 
+    def _maybe_refresh_apple(self, key: tuple, snap: NowPlaying) -> None:
+        """If Apple Music caches this song's lyrics after LRCLIB was already shown, switch to them."""
+        if self._apple_checking or self.lyrics_state == "loading":
+            return
+        if self.lyrics is not None and self.lyrics.source == "apple":
+            return
+        now = time.monotonic()
+        if now - self._apple_checked_at < 2.0:
+            return
+        self._apple_checked_at = now
+        self._apple_checking = True
+        title, artist, album, duration = snap.title, snap.artist, snap.album, snap.duration
+
+        def work() -> None:
+            try:
+                lyr = self.cache.get_apple(title, artist, album, duration)
+            except Exception:
+                lyr = None
+            self.apple_lyrics_ready.emit(key, lyr)
+
+        threading.Thread(target=work, name="apple-lyrics", daemon=True).start()
+
+    def _on_apple_lyrics_ready(self, key, lyr) -> None:
+        self._apple_checking = False
+        if key != self.song_key or lyr is None or not lyr.found:
+            return
+        if self.lyrics is not None and self.lyrics.source == "apple" and self.lyrics_state == "ready":
+            return
+        self.lyrics = lyr
+        self.lyrics_state = "ready"
+
     # ---------- main update loop ----------
     def tick(self) -> None:
         if self.locked and self.isVisible():
@@ -1599,6 +1638,9 @@ class LyricsOverlay(QWidget):
                 album_rows_shown = True
                 rows = self._album_artist_rows(snap, tr(self.language, "no_lyrics"))
                 header = ""
+
+            if key == self.song_key and self.lyrics_state in ("ready", "error"):
+                self._maybe_refresh_apple(key, snap)
 
         if snap.has_session and snap.title:
             self._album = (snap.album or "").strip()

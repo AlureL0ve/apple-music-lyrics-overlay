@@ -8,183 +8,155 @@
 
 專案頁面：<https://github.com/Alurel0ve/apple-music-lyrics-overlay>
 
-## 功能
+### 歌詞從哪裡來
 
-- 無邊框、透明背景、永遠置頂的歌詞視窗。
+1. **先讀 Apple Music 自己的歌詞。** Apple Music for Windows 播放歌曲時，會把歌詞留在本機的快取資料夾（`%LOCALAPPDATA%\Packages\AppleInc.AppleMusicWin_*\AC\INetCache`，檔名以 `syllable-lyrics` 或 `ttmlLyrics` 開頭）。懸浮窗只讀取這些檔案，不會修改或刪除它們。
+2. **Apple Music 沒有這首歌的歌詞時，改查 [LRCLIB](https://lrclib.net)。** LRCLIB 的結果會存在歌詞快取資料夾，同一首歌再次播放時可以直接使用。
+3. **兩邊都沒有歌詞時**，顯示專輯、藝人，以及「無歌詞」。
+
+其他情況：
+
+- 如果先顯示了 LRCLIB 的歌詞，之後 Apple Music 才寫入這首歌的歌詞，懸浮窗大約每 2 秒檢查一次，找到後會改用 Apple Music 的歌詞。
+- Apple Music 的歌詞檔裡沒有歌名，只有 Apple 的目錄編號。程式會用 Apple 的公開查詢（iTunes lookup）查出這個編號是哪首歌，再和正在播放的歌比對。這一步需要網路。只要確認是同一首歌，即使歌詞時間軸在歌曲結束前就結束，也會使用這份歌詞。
+- 查不到編號時，只有歌詞的長度對得上、而且沒有其他相近的檔案，才會採用那份歌詞，避免套用別首歌的歌詞。
+- 歌詞只有文字、沒有時間軸時，顯示專輯、藝人，以及「無時間軸」，不顯示歌詞內容。純音樂也顯示「無歌詞」。
+- 沒有專輯名稱時，第一行改顯示歌名。
+
+### 功能
+
+- 無邊框、透明背景、永遠置頂的歌詞視窗。切換到其他視窗後，歌詞仍然看得見。
 - 目前這一句歌詞以大字顯示，上一句和後面兩句以較暗的字顯示。
-- 文字可以加上描邊（預設開啟）。自動描邊時，淺色字配黑邊、深色字配白邊，在任何背景上都看得清楚。描邊可以關閉，也可以自選描邊顏色。
-- 從 Windows 的「正在播放」資訊（SMTC）讀取 Apple Music 目前播放的歌曲、播放狀態和進度，**只讀取，不會控制或改變播放**。
-- 從免費的 [LRCLIB](https://lrclib.net) 下載歌詞，顯示有時間軸的同步歌詞。
-- 只有無時間軸歌詞的歌曲：顯示「專輯名、歌手、無時間軸」，不顯示歌詞內容。
-- 沒有歌詞的曲目（包括純音樂）：顯示「專輯名、歌手、無歌詞」。
-- 專輯名取自 Apple Music 的歌手欄位（格式為「歌手 — 專輯」）；如果沒有專輯名，第一行改顯示歌名。
-- （可選）在歌詞下方置中顯示一行「專輯-歌名-藝人」。缺少的項目連同它的連字號會省略。歌曲沒有同步歌詞時，這一行會取代原本的專輯名和歌手兩行，顯示在「無時間軸」或「無歌詞」提示的上面。
-- 歌詞檔存在程式旁邊的 `cache/lyrics/` 資料夾：從原始碼執行時在專案資料夾內，使用打包版時在 `LyricsOverlay.exe` 旁邊。**不會上傳到 Git**。程式開啟和結束時會清除這些歌詞檔，設定則會保留。快取不會放到 AppData 或暫存資料夾。
-- 用滑鼠左鍵拖動視窗，位置會被記住。如果記住的位置在螢幕外（例如換了螢幕），會改用預設位置。
-- （可選）拖動時依滑鼠位置吸附到螢幕邊緣或螢幕中央線。吸附時會有約 0.15 秒的短動畫。吸附強度可以設為 1～32 px，預設 8 px。
-- 歌詞放不下時，懸浮窗會自動加高，文字放得下時再回到你設定的高度。你設定的高度不會被改掉。下方空間不夠時，會改為向上加高。
-- **隱藏按鈕**：滑鼠移到懸浮窗上時，會出現四個細線小圖示：開關、鎖定、設定、關閉。預設在右上角，也可以改到右下角、右側直排或頂部置中。
-- **設定視窗**：調整歌詞大小、懸浮窗大小、顏色、背景不透明度、語言等。設定視窗可以上下調整高度，並會記住高度；它會保持在歌詞懸浮窗的上面。
-- **鎖定**：鎖定後滑鼠的點擊、拖動、右鍵都不會影響懸浮窗，防止誤觸。鎖定／解除鎖定的快捷鍵可以自訂。
-- 介面語言可選繁體中文、简体中文或 English。
-- 同時只能執行一個懸浮窗。已經在執行時再啟動一次，會用目前的語言顯示「歌詞懸浮窗已經在執行中」的提示，不會開啟第二個。
-- 沒有播放音樂、找不到歌詞、歌詞下載失敗時，會顯示清楚的提示；還沒有歌詞時會顯示歌名和歌手。
-- 所有設定（歌詞大小、懸浮窗大小、顏色、描邊、背景、位置、鎖定、快捷鍵、開關、歌詞時間、吸附、按鈕位置、語言等）都會自動儲存，下次開啟時保留。
+- 歌詞文字預設有描邊。自動描邊時，淺色字配黑邊、深色字配白邊。描邊可以關閉，也可以自選顏色。
+- 從 Windows 的「正在播放」資訊（SMTC）讀取 Apple Music 目前的歌曲、播放狀態和進度。
+- **播放控制**：懸浮窗底部置中有上一首、播放／暫停、下一首三個按鈕。滑鼠移到懸浮窗上時出現；鎖定時，滑鼠移到懸浮窗上也會出現，而且可以使用。
+- **開機時自動啟動**：可以在設定視窗勾選，也可以在右鍵選單裡開啟。程式會在目前使用者的「啟動」資料夾放一個捷徑，不需要系統管理員權限。
+- **自訂歌詞快取位置**：可以在設定視窗選擇歌詞快取資料夾，也可以恢復預設位置。選擇的資料夾不能使用時，會改用預設位置。
+- 歌詞快取的預設位置是程式旁邊的 `cache/lyrics/`：從原始碼執行時在專案資料夾內，使用打包版時在 `LyricsOverlay.exe` 旁邊。歌詞檔會在程式開啟和結束時清除，設定則會保留。在自訂的資料夾裡，只會清除這個程式寫入的歌詞檔。
+- 用滑鼠左鍵拖動視窗，位置會被記住。記住的位置在螢幕外時，改用預設位置。
+- 拖動時可以吸附到螢幕邊緣或螢幕中央線（預設開啟），吸附時有短暫的動畫。吸附強度可以設為 1～32 px，預設 8 px。
+- 歌詞放不下時，懸浮窗會自動加高，放得下後回到你設定的高度。下方空間不夠時，改為向上加高。
+- 滑鼠移到懸浮窗上時，會出現四個細線小圖示：歌詞開關、鎖定、設定、關閉。預設在右上角，也可以改到右下角、右側直排或頂部置中。
+- 鎖定後，滑鼠的點擊、拖動、右鍵會穿過懸浮窗，防止誤觸。鎖定／解除鎖定的快捷鍵可以自訂，預設是 **Ctrl+Alt+Shift+L**。
+- 介面語言可選繁體中文、简体中文或 English，預設是 English。
+- 同時只能執行一個懸浮窗。已經在執行時再啟動一次，會顯示「歌詞懸浮窗已經在執行中」，不會開啟第二個。
+- 沒有播放音樂、找不到歌詞或下載失敗時，會顯示提示。
+- 設定會自動儲存，下次開啟時保留。
 
-## 操作方式
+### 操作方式
 
-### 懸浮窗上的隱藏按鈕
+#### 懸浮窗上的按鈕
 
-平常看不到按鈕。把滑鼠移到歌詞懸浮窗上，會出現四個白色細線小圖示（「極簡線條」樣式，沒有背景和圓圈）。預設在右上角，由左到右為：
+平常看不到按鈕。把滑鼠移到歌詞懸浮窗上，會出現白色細線小圖示。右上角（預設位置）的四個圖示，由左到右為：
 
 | 圖示 | 作用 |
 | --- | --- |
-| 眼睛圖示 | 歌詞顯示開關。按一下關閉歌詞，再按一下重新顯示。關閉時程式**不會結束**，歌詞仍在背景同步。 |
+| 眼睛圖示 | 開啟或關閉歌詞顯示。關閉時程式不會結束，歌詞仍在背景同步。 |
 | 鎖頭圖示 | 鎖定懸浮窗。 |
 | 菜單圖示 | 打開設定視窗。 |
-| 叉號 | 關閉按鈕：按一下直接結束整個程式。 |
+| 叉號 | 結束整個程式。 |
 
-按鈕位置可以在設定視窗改為「右上角」（預設）、「右下角」、「右側直排」或「頂部置中」。
+底部置中的三個圖示是上一首、播放／暫停、下一首。
 
-歌詞關閉後，把滑鼠移到懸浮窗原本的位置，會出現淡淡的背景和提示，開關也會出現，按一下即可重新開啟。也可以用系統匣圖示重新開啟。
+歌詞關閉後，把滑鼠移到懸浮窗原本的位置，會出現淡淡的背景和提示，按開關即可重新開啟。也可以用系統匣圖示重新開啟。
 
-### 鎖定與解除鎖定
+#### 鎖定與解除鎖定
 
-- 鎖定：按懸浮窗上的鎖頭按鈕、在設定視窗勾選「鎖定」，或在系統匣選單選「鎖定」。
-- 鎖定後，懸浮窗會變成「滑鼠穿透」，點擊會直接作用在下面的視窗，歌詞照常更新。
-- 鎖定後，解鎖圖示**平常是隱藏的**。把滑鼠移到懸浮窗範圍內，並**往解鎖圖示的方向移動**，才會出現一個白色細線的開鎖圖示（沒有背景，也沒有文字）。滑鼠停下來約 1.5 秒後，或往其他方向移動、離開懸浮窗時，圖示會再次隱藏。
-- 開鎖圖示是獨立的小視窗，鎖定時也不會穿透，出現時按一下就能解除鎖定。
-- 其他解除鎖定的方式：
-  - 按鍵盤上的鎖定快捷鍵（全域快捷鍵，鎖定和解除鎖定都會切換）。預設是 **Ctrl+Alt+Shift+L**，但如果你已經改過，會使用你儲存的快捷鍵。
-  - 在系統匣（右下角）的歌詞圖示上按右鍵，選「解除鎖定」。
-  - 打開設定視窗，取消勾選「鎖定」。
-- 自訂快捷鍵：在設定視窗的快捷鍵欄位按一下，再按下想用的組合鍵。可以清除快捷鍵，清除後就沒有鎖定快捷鍵。
+- 鎖定：按懸浮窗上的鎖頭圖示、在設定視窗勾選「鎖定」，或在系統匣選單選「鎖定」。
+- 鎖定後，點擊會作用在下面的視窗，歌詞照常更新，播放控制仍然可以使用。
+- 鎖定後，開鎖圖示平常是隱藏的。把滑鼠移到懸浮窗上並往開鎖圖示的方向移動，才會出現。按一下即可解除鎖定。
+- 其他解除鎖定的方式：按鎖定快捷鍵、在系統匣圖示上按右鍵選「解除鎖定」，或在設定視窗取消勾選「鎖定」。
+- 自訂快捷鍵：在設定視窗的快捷鍵欄位按一下，再按下想用的組合鍵。也可以清除快捷鍵。
 
-### 設定視窗
+#### 右鍵選單
 
-打開方式：按懸浮窗上的菜單圖示、在懸浮窗或系統匣圖示上按右鍵選「設定…」，或用滑鼠左鍵點一下系統匣圖示。
+在未鎖定的懸浮窗或系統匣圖示上按右鍵，可以選擇：顯示歌詞、鎖定／解除鎖定、設定、歌詞提前或延後 0.5 秒、重設歌詞時間、移回螢幕底部中央、開機時自動啟動、結束。
 
-設定視窗的高度可以拖動邊緣調整，關閉後會記住這個高度。設定視窗會保持在歌詞懸浮窗的上面。
+#### 設定視窗
+
+打開方式：按懸浮窗上的菜單圖示、在右鍵選單選「設定…」，或用滑鼠左鍵點一下系統匣圖示。
 
 可以調整：
-- 顯示歌詞（開關）
-- 鎖定
+
+- 顯示歌詞、鎖定、開機時自動啟動
 - 語言：繁體中文、简体中文、English
-- 歌詞大小（50%～300%）：只改變歌詞文字大小，不改變視窗大小
-- 懸浮窗寬度、懸浮窗高度：只改變視窗大小，不改變歌詞文字大小。視窗比文字窄時，歌詞會自動換行。高度不夠時，懸浮窗會暫時自動加高，放得下後回到你設定的高度
-- 「懸浮窗大小跟隨歌詞大小」（預設關閉）：開啟後，懸浮窗大小會跟著歌詞大小一起縮放，這時不能另外調整懸浮窗寬度和高度
-- 歌詞大小、懸浮窗大小、背景不透明度和吸附強度都可以用同一種控制方式調整：拖動滑桿、按「−」、直接輸入數字，或按「＋」。歌詞大小和不透明度每次調整 5%，懸浮窗寬度和高度每次調整 10 px，吸附強度每次調整 1 px
-- 歌詞顏色（常用顏色或自選顏色）。顏色視窗裡可以勾選「文字描邊」，並自選描邊顏色；不自選時使用自動描邊顏色
-- 背景不透明度（0% 完全透明～100% 完全不透明）和背景顏色
+- 歌詞大小（50%～300%）
+- 懸浮窗寬度和高度。「懸浮窗大小跟隨歌詞大小」開啟後，懸浮窗會跟著歌詞大小縮放
+- 歌詞顏色、文字描邊和描邊顏色
+- 背景不透明度（0%～100%）和背景顏色
 - 按鈕位置：右上角、右下角、右側直排、頂部置中
-- 拖動時吸附螢幕邊緣和中央（可選），以及吸附強度（1～32 px，預設 8 px）。吸附依滑鼠位置判斷，水平和垂直方向各自判斷
-- 在歌詞下方顯示一行「專輯-歌名-藝人」（可選）
-- 鎖定快捷鍵（可自訂）
+- 拖動時吸附螢幕邊緣和中央，以及吸附強度
+- 在歌詞下方顯示一行「專輯-歌名-藝人」
+- 鎖定快捷鍵
 - 歌詞時間提前／延後 0.5 秒
-- 移回螢幕底部中央、恢復預設外觀
-- 「開啟專案資料夾」和「開啟快取資料夾」
+- 歌詞快取位置
+- 移回螢幕底部中央、恢復預設外觀、開啟專案資料夾、開啟快取資料夾
 
-關閉設定視窗不會結束懸浮窗。
+歌詞大小、懸浮窗大小、背景不透明度和吸附強度都可以拖動滑桿、按「−」、直接輸入數字，或按「＋」。設定視窗的高度可以調整，並會記住。關閉設定視窗不會結束懸浮窗。
 
-### 系統匣圖示（右下角）
+#### 系統匣圖示
 
 - 左鍵點一下：打開設定視窗。
-- 左鍵點兩下：切換歌詞顯示開關。
-- 右鍵：顯示選單（顯示歌詞、鎖定／解除鎖定、設定、歌詞時間、移回底部中央、結束）。
+- 左鍵點兩下：開啟或關閉歌詞顯示。
+- 右鍵：顯示選單。
 
-### 結束程式
+#### 結束程式
 
-在懸浮窗（未鎖定時）或系統匣圖示上按右鍵，選「結束」。也可以按懸浮窗上的叉號。
+按懸浮窗上的叉號，或在右鍵選單選「結束」。
 
-## 環境需求
+### 使用打包版
 
-- Windows 10 / 11
-- Python 3.10 以上（開發時使用 Anaconda 的 Python 3.13：`D:\anaconda\python.exe`）
-- [PySide6](https://pypi.org/project/PySide6/)
-
-不需要安裝 winrt 之類的額外套件。程式會在背景執行內建的原生讀取程式 `smtc_reader.exe` 來讀取播放資訊；如果它無法執行，會改用 Windows 內建的 PowerShell。
-
-## 安裝
-
-在專案資料夾中執行：
-
-```powershell
-D:\anaconda\python.exe -m pip install -r requirements.txt
-```
-
-（如果 PySide6 已經安裝好，可以跳過這一步。）
-
-## 執行
-
-### 打包版：不用安裝 Python
-
-1. 到專案的 GitHub Releases 頁面下載 `LyricsOverlay-windows.zip`：<https://github.com/Alurel0ve/apple-music-lyrics-overlay/releases>
-2. 把 zip 解壓縮到一個可以寫入的資料夾，例如 `D:\LyricsOverlay`。不要直接在 zip 裡執行。
-3. 打開解壓後的 `LyricsOverlay` 資料夾，雙擊 `LyricsOverlay.exe`。不會出現黑色命令視窗，也不需要安裝 Python。
-4. 第一次啟動後，程式會在 `LyricsOverlay.exe` 旁邊建立 `cache` 資料夾，用來保存設定。請保留 `_internal` 資料夾，程式需要它。
+1. 到 [Releases](https://github.com/Alurel0ve/apple-music-lyrics-overlay/releases) 下載 `LyricsOverlay-windows.zip`。
+2. 把 zip 解壓縮到可以寫入的資料夾。不要直接在 zip 裡執行。
+3. 打開解壓後的 `LyricsOverlay` 資料夾，雙擊 `LyricsOverlay.exe`。不需要安裝 Python。請保留 `_internal` 資料夾。
 
 如果 Windows 顯示 SmartScreen 提示，確認檔案來自這個專案後，可以選「其他資訊」，再選「仍要執行」。
 
 ### 從原始碼執行
 
-#### 方法一：雙擊捷徑「Lyrics Overlay」
-
-專案資料夾裡的 `Lyrics Overlay.lnk` 雙擊即可啟動，不會出現黑色命令視窗。它和 `run.bat` 一樣，用 pythonw 從專案資料夾啟動。這個捷徑裡寫的是這台電腦的絕對路徑，只適合這台電腦使用，不會放進打包版。
-
-### 方法二：雙擊 `run.bat`
-
-會在背景啟動歌詞懸浮窗，不會出現黑色命令視窗。
-
-### 方法三：在 VS Code 中執行
-
-1. 用 VS Code 開啟這個專案資料夾。
-2. 打開 `main.py`，按右上角的 ▷「執行」按鈕；
-   或按 `F5`，選擇「執行歌詞懸浮窗」。
-
-### 方法四：在終端機執行
+- Windows 10 / 11，Python 3.10 以上，以及 [PySide6](https://pypi.org/project/PySide6/)。
 
 ```powershell
-cd D:\PyProj\apple-music-lyrics-overlay
+D:\anaconda\python.exe -m pip install -r requirements.txt
 D:\anaconda\python.exe -m lyrics_overlay
 ```
 
-懸浮窗已經在執行時，再啟動一次只會顯示提示，不會開啟第二個。
+也可以雙擊 `run.bat`，或在 VS Code 中執行 `main.py`。
 
-## 專案結構
+播放資訊由內建的 `smtc_reader.exe` 讀取；如果它無法執行，會改用 Windows 內建的 PowerShell。
+
+### 專案結構
 
 ```
 apple-music-lyrics-overlay/
-├─ main.py                    # 在 VS Code 按「執行」用的入口
+├─ main.py                    # 在 VS Code 執行用的入口
 ├─ run.bat                    # 雙擊啟動（不顯示命令視窗）
-├─ Lyrics Overlay.lnk              # 雙擊啟動的捷徑（不顯示命令視窗）
-├─ lyrics_overlay.ico         # 捷徑使用的圖示
+├─ lyrics_overlay.ico         # 圖示
 ├─ requirements.txt
-├─ README.md                  # 中英雙語說明
-├─ releases/                  # 打包好的 LyricsOverlay-windows.zip
-├─ lyrics_overlay/
-│  ├─ __main__.py             # 程式入口，避免重複開啟
-│  ├─ overlay.py              # 歌詞視窗、繪製、隱藏按鈕、右鍵選單、系統匣、快捷鍵
-│  ├─ settings_dialog.py      # 設定視窗
-│  ├─ i18n.py                 # 介面文字：繁體中文、简体中文、English
-│  ├─ media.py                # 讀取 Windows 正在播放的資訊
-│  ├─ smtc_reader.exe         # 原生讀取程式：讀取 SMTC 並輸出 JSON
-│  ├─ smtc_reader.cpp         # smtc_reader.exe 的原始碼
-│  ├─ smtc_reader.ps1         # 備用的背景 PowerShell：讀取 SMTC 並輸出 JSON
-│  ├─ paths.py                # 決定程式資料夾；打包版使用 exe 旁邊的資料夾
-│  ├─ lyrics.py               # 從 LRCLIB 下載歌詞並快取
-│  └─ lrc.py                  # 解析 LRC 時間軸歌詞
-├─ cache/                     # 歌詞快取與設定（歌詞檔會在開啟和結束時清除；不會上傳到 Git）
-└─ .vscode/                   # VS Code 執行設定
+├─ README.md
+└─ lyrics_overlay/
+   ├─ __main__.py             # 程式入口，避免重複開啟
+   ├─ overlay.py              # 歌詞視窗、按鈕、播放控制、右鍵選單、系統匣、快捷鍵
+   ├─ settings_dialog.py      # 設定視窗
+   ├─ i18n.py                 # 介面文字
+   ├─ media.py                # 讀取 Windows 正在播放的資訊，並送出播放控制
+   ├─ smtc_reader.exe         # 原生讀取程式
+   ├─ smtc_reader.cpp         # smtc_reader.exe 的原始碼
+   ├─ smtc_reader.ps1         # 備用的 PowerShell 讀取程式
+   ├─ apple_lyrics.py         # 讀取 Apple Music 留在本機的歌詞
+   ├─ lyrics.py               # 歌詞查找順序、LRCLIB 下載與快取
+   ├─ lrc.py                  # 解析 LRC 時間軸歌詞
+   ├─ autostart.py            # 開機時自動啟動
+   └─ paths.py                # 決定程式資料夾
 ```
 
-## 已知限制
+### 已知限制
 
 - 只在 Windows 上執行。
-- 如果鎖定快捷鍵已被其他程式註冊，快捷鍵會無法使用，這時請用系統匣圖示解除鎖定，或在設定視窗改用其他快捷鍵。
-- Apple Music 回報的歌手欄位可能是「歌手 — 專輯」，程式會自動拆開。
-- 歌詞同步程度取決於 LRCLIB 上的歌詞資料；不準時可以調整提前／延後。
-- 部分歌曲在 LRCLIB 上沒有歌詞。
-- 歌詞資料來自 LRCLIB，版權屬於原作者。
+- Apple Music 只有在播放過歌曲、並把歌詞寫入本機快取後，懸浮窗才讀得到這份歌詞。Apple Music 也可能清掉這些快取檔。
+- 確認 Apple Music 歌詞屬於哪首歌時，需要能連上 Apple 的公開查詢。
+- 如果鎖定快捷鍵已被其他程式使用，快捷鍵會無法使用。這時可以用系統匣圖示解除鎖定，或改用其他快捷鍵。
+- 歌詞同步程度取決於歌詞資料本身；不準時可以調整提前／延後。
+- 歌詞的版權屬於原作者。
 
 ---
 
@@ -194,180 +166,152 @@ A small Windows tool that keeps synced lyrics on screen while **Apple Music** is
 
 Project page: <https://github.com/Alurel0ve/apple-music-lyrics-overlay>
 
-## Features
+### Where the lyrics come from
 
-- A borderless lyrics window with a transparent background that always stays on top.
+1. **Apple Music's own lyrics are read first.** While Apple Music for Windows plays a song, it can leave the lyrics in a local cache folder (`%LOCALAPPDATA%\Packages\AppleInc.AppleMusicWin_*\AC\INetCache`, in files whose names start with `syllable-lyrics` or `ttmlLyrics`). The overlay only reads these files. It never changes or deletes them.
+2. **If Apple Music has no lyrics for the song, [LRCLIB](https://lrclib.net) is checked instead.** LRCLIB results are stored in the lyrics cache folder, so the same song can be reused later.
+3. **If neither has lyrics**, the overlay shows the album, the artist, and "No lyrics".
+
+Other cases:
+
+- If LRCLIB lyrics are already shown and Apple Music writes this song's lyrics later, the overlay checks about every 2 seconds and switches to the Apple Music lyrics when it finds them.
+- Apple Music's lyric files contain an Apple catalog id, not the song title. The program looks up that id with Apple's public iTunes lookup service and compares the result with the song that is playing. This step needs the internet. Once the song is confirmed, the lyrics are used even if the lyric timeline ends before the song ends.
+- If the id cannot be looked up, a file is used only when its length matches and no other file is a similar match, so another song's lyrics are not applied.
+- If the lyrics have text but no timeline, the overlay shows the album, the artist, and "No timeline", and does not show the lyric text. Instrumental tracks show "No lyrics".
+- If there is no album name, the first line shows the song title instead.
+
+### Features
+
+- A borderless lyrics window with a transparent background that always stays on top. The lyrics stay visible after you switch to another window.
 - The current lyric line is shown in large text. The previous line and the next two lines are shown in dimmer text.
-- The text can have an outline (on by default). With the automatic outline, light text has a black outline and dark text has a white outline, so it stays readable on any background. The outline can be turned off, and you can choose a custom outline colour.
-- Reads the song, playback state, and progress of the current Apple Music track from the Windows "now playing" information (SMTC). It **only reads this information and never controls or changes playback**.
-- Downloads lyrics from the free [LRCLIB](https://lrclib.net) service and shows synced lyrics that have timing information.
-- For songs that only have lyrics without timing: shows "album name, artist, no timeline" and does not show the lyric text.
-- For tracks with no lyrics, including instrumental tracks: shows "album name, artist, no lyrics".
-- The album name comes from the artist field reported by Apple Music, which uses the format "artist — album". If there is no album name, the first line shows the song title instead.
-- Optional: a centred line below the lyrics in the form "album-title-artist". A missing item is left out together with its hyphen. When a song has no synced lyrics, this line replaces the usual album and artist lines and appears above the "no timeline" or "no lyrics" message.
-- Lyric files are stored in the `cache/lyrics/` folder next to the program: inside the project folder when running from source, and next to `LyricsOverlay.exe` in the packaged version. They are **not uploaded to Git**. These lyric files are cleared when the program starts and when it closes. Settings are kept. The cache is not placed in AppData or a temporary folder.
-- Drag the window with the left mouse button. Its position is remembered. If the remembered position is off-screen, for example after changing monitors, the default position is used.
-- Optional: while dragging, the window snaps to a screen edge or to a centre line of the screen, based on the mouse position. Snapping has a short animation of about 0.15 seconds. The snap strength can be set from 1 to 32 px, and the default is 8 px.
-- If the lyrics do not fit, the overlay grows taller automatically, and it returns to the height you chose once the text fits again. The height you chose is not changed. If there is not enough room below, the overlay grows upward instead.
-- **Hidden buttons**: when the mouse moves over the overlay, four small thin-line icons appear: toggle, lock, settings, and close. By default they are in the top-right corner. They can also be placed in the bottom-right corner, in a vertical line on the right side, or centred at the top.
-- **Settings window**: adjust the lyric size, overlay size, colours, background opacity, language, and more. The height of the settings window can be resized, and that height is remembered. The settings window stays above the lyrics overlay.
-- **Lock**: when locked, mouse clicks, drags, and right-clicks do not affect the overlay, which prevents accidental changes. The shortcut for locking and unlocking can be customised.
-- The interface language can be 繁體中文, 简体中文, or English.
-- Only one overlay can run at a time. If you start it again while it is already running, a message saying that the lyrics overlay is already running is shown in the current language, and a second overlay is not opened.
-- Clear messages are shown when no music is playing, when lyrics cannot be found, or when lyrics fail to download. Before lyrics are available, the song title and artist are shown.
-- All settings are saved automatically and kept the next time the program starts, including lyric size, overlay size, colours, outline, background, position, lock, shortcut, the lyrics toggle, lyric timing, snapping, button position, and language.
+- Lyric text has an outline by default. With the automatic outline, light text has a black outline and dark text has a white outline. The outline can be turned off, and its colour can be chosen.
+- Reads the current Apple Music song, playback state, and progress from the Windows "now playing" information (SMTC).
+- **Playback controls**: previous, play/pause, and next, centred at the bottom of the overlay. They appear when the mouse is over the overlay, including while the overlay is locked, and they can be used while locked.
+- **Start with Windows**: can be turned on in the settings window or from the right-click menu. The program places a shortcut in the current user's Startup folder. Administrator rights are not needed.
+- **Custom lyrics cache folder**: choose a folder in the settings window, or restore the default folder. If the chosen folder cannot be used, the default folder is used instead.
+- The default lyrics cache is `cache/lyrics/` next to the program: inside the project folder when running from source, and next to `LyricsOverlay.exe` in the packaged version. Lyric files are cleared when the program starts and when it closes. Settings are kept. In a folder you chose, only lyric files written by this program are cleared.
+- Drag the window with the left mouse button. Its position is remembered. If the remembered position is off-screen, the default position is used.
+- While dragging, the window can snap to a screen edge or a centre line of the screen (on by default), with a short animation. The snap strength can be set from 1 to 32 px, and the default is 8 px.
+- If the lyrics do not fit, the overlay grows taller automatically, and it returns to the height you chose once the text fits. If there is not enough room below, it grows upward instead.
+- When the mouse moves over the overlay, four small thin-line icons appear: lyrics on/off, lock, settings, and close. By default they are in the top-right corner. They can also be placed in the bottom-right corner, in a vertical line on the right side, or centred at the top.
+- When locked, mouse clicks, drags, and right-clicks pass through the overlay, which prevents accidental changes. The lock shortcut can be customised. The default is **Ctrl+Alt+Shift+L**.
+- The interface language can be 繁體中文, 简体中文, or English. The default is English.
+- Only one overlay can run at a time. If you start it again while it is already running, a message says that the lyrics overlay is already running, and a second overlay is not opened.
+- Messages are shown when no music is playing, when lyrics cannot be found, or when a download fails.
+- Settings are saved automatically and kept the next time the program starts.
 
-## How to use
+### How to use
 
-### Hidden buttons on the overlay
+#### Buttons on the overlay
 
-The buttons are normally hidden. Move the mouse over the lyrics overlay, and four small white thin-line icons appear. They use the "minimal line" style, with no background and no circles. By default they are in the top-right corner. From left to right, they are:
+The buttons are normally hidden. Move the mouse over the lyrics overlay to show the small white thin-line icons. In the default top-right position, the four icons are, from left to right:
 
 | Icon | Action |
 | --- | --- |
-| Eye icon | Turns the lyrics display on or off. Click once to hide the lyrics, and click again to show them. The program **does not quit** when the lyrics are hidden, and the lyrics keep syncing in the background. |
+| Eye icon | Turns the lyrics display on or off. The program does not quit when the lyrics are hidden, and the lyrics keep syncing in the background. |
 | Lock icon | Locks the overlay. |
 | Menu icon | Opens the settings window. |
-| Cross icon | Close button: click once to quit the whole program. |
+| Cross icon | Quits the whole program. |
 
-In the settings window, the button position can be changed to "Top right" (default), "Bottom right", "Right side, vertical", or "Top centre".
+The three icons centred at the bottom are previous, play/pause, and next.
 
-After the lyrics are turned off, move the mouse to where the overlay was. A faint background and a hint appear, and the toggle appears. Click it to turn the lyrics back on. You can also turn them back on from the system tray icon.
+After the lyrics are turned off, move the mouse to where the overlay was. A faint background and a hint appear, and the switch turns the lyrics back on. You can also turn them back on from the system tray icon.
 
-### Locking and unlocking
+#### Locking and unlocking
 
-- To lock: click the lock button on the overlay, tick "Lock" in the settings window, or choose "Lock" from the system tray menu.
-- When locked, the overlay lets mouse input pass through. Clicks go to the window underneath, and the lyrics keep updating.
-- When locked, the unlock icon is **normally hidden**. Move the mouse into the overlay and **towards the unlock icon**, and a white thin-line unlocked-lock icon appears, with no background and no text. The icon hides again after the mouse stays still for about 1.5 seconds, or when the mouse moves in another direction or leaves the overlay.
-- The unlock icon is a separate small window. It does not let clicks pass through, even when the overlay is locked, so click it when it appears to unlock.
-- Other ways to unlock:
-  - Press the lock shortcut on the keyboard. This global shortcut switches between locked and unlocked. The default is **Ctrl+Alt+Shift+L**, but if you have changed it, your saved shortcut is used.
-  - Right-click the lyrics icon in the system tray, at the bottom-right of the screen, and choose "Unlock".
-  - Open the settings window and untick "Lock".
-- To customise the shortcut: click the shortcut field in the settings window, then press the key combination you want. The shortcut can be cleared, and then there is no lock shortcut.
+- To lock: click the lock icon on the overlay, tick "Lock" in the settings window, or choose "Lock" from the system tray menu.
+- When locked, clicks go to the window underneath, the lyrics keep updating, and the playback controls can still be used.
+- When locked, the unlock icon is normally hidden. Move the mouse over the overlay and towards the unlock icon to show it. Click it to unlock.
+- Other ways to unlock: press the lock shortcut, right-click the system tray icon and choose "Unlock", or untick "Lock" in the settings window.
+- To customise the shortcut: click the shortcut field in the settings window, then press the key combination you want. The shortcut can also be cleared.
 
-### Settings window
+#### Right-click menu
 
-To open it: click the menu icon on the overlay, right-click the overlay or the system tray icon and choose "Settings…", or left-click the system tray icon.
+Right-click the overlay, while it is unlocked, or the system tray icon to choose: show lyrics, lock or unlock, settings, move the lyric timing earlier or later by 0.5 seconds, reset the lyric timing, move back to the bottom centre of the screen, Start with Windows, and quit.
 
-The height of the settings window can be changed by dragging its edge, and the height is remembered after it is closed. The settings window stays above the lyrics overlay.
+#### Settings window
+
+To open it: click the menu icon on the overlay, choose "Settings…" from the right-click menu, or left-click the system tray icon.
 
 You can adjust:
-- Show lyrics (on or off)
-- Lock
+
+- Show lyrics, lock, and Start with Windows
 - Language: 繁體中文, 简体中文, English
-- Lyric size (50% to 300%): changes only the size of the lyric text, not the window size
-- Overlay width and overlay height: change only the window size, not the lyric text size. If the window is narrower than the text, the lyrics wrap automatically. If the height is not enough, the overlay temporarily grows taller, and it returns to the height you chose once the text fits
-- "Overlay size follows lyrics size" (off by default): when this is on, the overlay size scales together with the lyric size, and the overlay width and height cannot be adjusted separately
-- Lyric size, overlay size, background opacity, and snap strength use the same controls: drag the slider, click "−", type a number, or click "＋". Lyric size and opacity change by 5% each time, overlay width and height change by 10 px each time, and snap strength changes by 1 px each time
-- Lyric colour (common colours or a custom colour). In the colour dialog you can tick "Text outline" and choose a custom outline colour. If you do not choose one, the automatic outline colour is used
-- Background opacity (0% fully transparent to 100% fully opaque) and background colour
+- Lyric size (50% to 300%)
+- Overlay width and height. When "Overlay size follows lyrics size" is on, the overlay scales together with the lyric size
+- Lyric colour, text outline, and outline colour
+- Background opacity (0% to 100%) and background colour
 - Button position: top right, bottom right, right side vertical, or top centre
-- Snapping to screen edges and the centre while dragging (optional), and the snap strength (1 to 32 px, default 8 px). Snapping is based on the mouse position, and the horizontal and vertical directions are checked separately
-- Show a line "album-title-artist" below the lyrics (optional)
-- Lock shortcut (customisable)
-- Move the lyric timing earlier or later by 0.5 seconds
-- Move the overlay back to the bottom centre of the screen, and restore the default appearance
-- "Open project folder" and "Open cache folder"
+- Snapping to screen edges and the centre while dragging, and the snap strength
+- A line "album-title-artist" below the lyrics
+- Lock shortcut
+- Lyric timing, earlier or later by 0.5 seconds
+- Lyrics cache location
+- Move back to the bottom centre of the screen, restore the default appearance, open the project folder, and open the cache folder
 
-Closing the settings window does not close the overlay.
+Lyric size, overlay size, background opacity, and snap strength can be changed by dragging the slider, clicking "−", typing a number, or clicking "＋". The height of the settings window can be changed, and it is remembered. Closing the settings window does not close the overlay.
 
-### System tray icon (bottom-right)
+#### System tray icon
 
 - Left-click once: opens the settings window.
 - Left-click twice: turns the lyrics display on or off.
-- Right-click: shows a menu with Show lyrics, Lock/Unlock, Settings, lyric timing, Move back to bottom centre, and Quit.
+- Right-click: shows the menu.
 
-### Quitting
+#### Quitting
 
-Right-click the overlay, while it is unlocked, or the system tray icon, and choose "Quit". You can also click the cross icon on the overlay.
+Click the cross icon on the overlay, or choose "Quit" from the right-click menu.
 
-## Requirements
+### Using the packaged version
 
-- Windows 10 / 11
-- Python 3.10 or later (developed with Anaconda Python 3.13: `D:\anaconda\python.exe`)
-- [PySide6](https://pypi.org/project/PySide6/)
+1. Download `LyricsOverlay-windows.zip` from [Releases](https://github.com/Alurel0ve/apple-music-lyrics-overlay/releases).
+2. Extract the zip to a folder you can write to. Do not run it from inside the zip.
+3. Open the extracted `LyricsOverlay` folder and double-click `LyricsOverlay.exe`. Python is not required. Keep the `_internal` folder.
 
-No extra packages such as winrt are needed. The program runs the built-in native reader `smtc_reader.exe` in the background to read the playback information. If that reader cannot run, it uses the PowerShell that comes with Windows instead.
-
-## Installation
-
-Run this in the project folder:
-
-```powershell
-D:\anaconda\python.exe -m pip install -r requirements.txt
-```
-
-(If PySide6 is already installed, you can skip this step.)
-
-## Running
-
-### Packaged version: no Python installation needed
-
-1. Download `LyricsOverlay-windows.zip` from the project's GitHub Releases page: <https://github.com/Alurel0ve/apple-music-lyrics-overlay/releases>
-2. Extract the zip to a folder you can write to, for example `D:\LyricsOverlay`. Do not run it from inside the zip.
-3. Open the extracted `LyricsOverlay` folder and double-click `LyricsOverlay.exe`. No black command window opens, and Python is not required.
-4. After the first start, the program creates a `cache` folder next to `LyricsOverlay.exe` to save settings. Keep the `_internal` folder, because the program needs it.
-
-If Windows shows a SmartScreen warning, and you have confirmed that the file comes from this project, choose "More info" and then "Run anyway".
+If Windows shows a SmartScreen prompt, and you have confirmed that the file comes from this project, choose "More info" and then "Run anyway".
 
 ### Running from source
 
-#### Method 1: double-click the shortcut "Lyrics Overlay"
-
-Double-click `Lyrics Overlay.lnk` in the project folder to start the overlay, without opening a black command window. Like `run.bat`, it starts pythonw from the project folder. This shortcut contains absolute paths from this computer, so it only works on this computer, and it is not included in the packaged version.
-
-### Method 2: double-click `run.bat`
-
-This starts the lyrics overlay in the background, without opening a black command window.
-
-### Method 3: run it from VS Code
-
-1. Open this project folder in VS Code.
-2. Open `main.py` and click the ▷ "Run" button in the top-right corner,
-   or press `F5` and choose "執行歌詞懸浮窗".
-
-### Method 4: run it from a terminal
+- Windows 10 / 11, Python 3.10 or later, and [PySide6](https://pypi.org/project/PySide6/).
 
 ```powershell
-cd D:\PyProj\apple-music-lyrics-overlay
+D:\anaconda\python.exe -m pip install -r requirements.txt
 D:\anaconda\python.exe -m lyrics_overlay
 ```
 
-If the overlay is already running, starting it again only shows a message and does not open a second overlay.
+You can also double-click `run.bat`, or run `main.py` in VS Code.
 
-## Project structure
+Playback information is read by the built-in `smtc_reader.exe`. If it cannot run, the PowerShell that comes with Windows is used instead.
+
+### Project structure
 
 ```
 apple-music-lyrics-overlay/
-├─ main.py                    # Entry point used by the Run button in VS Code
-├─ run.bat                    # Double-click to start, without showing a command window
-├─ Lyrics Overlay.lnk              # Shortcut to double-click to start, without showing a command window
-├─ lyrics_overlay.ico         # Icon used by the shortcut
+├─ main.py                    # Entry point for running from VS Code
+├─ run.bat                    # Double-click to start, without a console window
+├─ lyrics_overlay.ico         # Icon
 ├─ requirements.txt
-├─ README.md                  # Bilingual documentation, Traditional Chinese and English
-├─ releases/                  # Packaged LyricsOverlay-windows.zip
-├─ lyrics_overlay/
-│  ├─ __main__.py             # Program entry point; prevents opening it twice
-│  ├─ overlay.py              # Lyrics window, drawing, hidden buttons, right-click menu, system tray, shortcuts
-│  ├─ settings_dialog.py      # Settings window
-│  ├─ i18n.py                 # Interface text: Traditional Chinese, Simplified Chinese, English
-│  ├─ media.py                # Reads the Windows now-playing information
-│  ├─ smtc_reader.exe         # Native reader: reads SMTC and outputs JSON
-│  ├─ smtc_reader.cpp         # Source code of smtc_reader.exe
-│  ├─ smtc_reader.ps1         # Fallback background PowerShell: reads SMTC and outputs JSON
-│  ├─ paths.py                # Chooses the program folder; the packaged version uses the folder next to the exe
-│  ├─ lyrics.py               # Downloads lyrics from LRCLIB and caches them
-│  └─ lrc.py                  # Parses LRC timed lyrics
-├─ cache/                     # Lyrics cache and settings (lyric files are cleared on start and close; not uploaded to Git)
-└─ .vscode/                   # VS Code run settings
+├─ README.md
+└─ lyrics_overlay/
+   ├─ __main__.py             # Program entry point; prevents opening it twice
+   ├─ overlay.py              # Lyrics window, buttons, playback controls, right-click menu, system tray, shortcuts
+   ├─ settings_dialog.py      # Settings window
+   ├─ i18n.py                 # Interface text
+   ├─ media.py                # Reads the Windows now-playing information and sends playback commands
+   ├─ smtc_reader.exe         # Native reader
+   ├─ smtc_reader.cpp         # Source code of smtc_reader.exe
+   ├─ smtc_reader.ps1         # Fallback PowerShell reader
+   ├─ apple_lyrics.py         # Reads lyrics that Apple Music has cached locally
+   ├─ lyrics.py               # Lyric lookup order, LRCLIB download, and cache
+   ├─ lrc.py                  # Parses LRC timed lyrics
+   ├─ autostart.py            # Start with Windows
+   └─ paths.py                # Chooses the program folder
 ```
 
-## Known limitations
+### Known limitations
 
 - It runs only on Windows.
-- If the lock shortcut is already registered by another program, the shortcut will not work. In that case, use the system tray icon to unlock, or choose another shortcut in the settings window.
-- The artist field reported by Apple Music may be "artist — album". The program separates them automatically.
-- How well the lyrics stay in sync depends on the lyric data on LRCLIB. If it is off, adjust the earlier/later timing.
-- Some songs have no lyrics on LRCLIB.
-- Lyric data comes from LRCLIB, and the copyright belongs to the original authors.
+- The overlay can read Apple Music's lyrics only after Apple Music has played the song and written the lyrics to its local cache. Apple Music may also clear these cache files.
+- Confirming which song an Apple Music lyric file belongs to requires access to Apple's public lookup service.
+- If the lock shortcut is already used by another program, the shortcut will not work. In that case, unlock from the system tray icon, or choose another shortcut.
+- How well the lyrics stay in sync depends on the lyric data itself. If it is off, adjust the earlier/later timing.
+- The copyright of the lyrics belongs to the original authors.

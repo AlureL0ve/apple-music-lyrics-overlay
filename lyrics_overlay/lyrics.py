@@ -1,4 +1,4 @@
-"""Fetch lyrics from LRCLIB (https://lrclib.net) with a local file cache."""
+"""Lyrics: Apple Music local cache first, then LRCLIB (https://lrclib.net), with a local file cache."""
 from __future__ import annotations
 
 import hashlib
@@ -24,6 +24,7 @@ class Lyrics:
     instrumental: bool = False
     found: bool = False
     error: str = ""
+    source: str = ""  # "apple" or "lrclib"
 
     @property
     def has_synced(self) -> bool:
@@ -156,7 +157,15 @@ class LyricsCache:
         safe = re.sub(r"[^\w\-]+", "_", f"{artist}-{title}")[:60].strip("_")
         return self.folder / f"{safe}-{digest}.json"
 
+    def get_apple(self, title: str, artist: str, album: str, duration: float) -> Lyrics | None:
+        """Apple Music's own cached lyrics for this song, or None."""
+        from .apple_lyrics import find_apple_lyrics
+        return find_apple_lyrics(title, artist, album, duration)
+
     def get(self, title: str, artist: str, album: str, duration: float) -> Lyrics:
+        apple = self.get_apple(title, artist, album, duration)
+        if apple is not None and apple.found:
+            return apple
         path = self._path(title, artist, duration)
         if path.exists():
             try:
@@ -166,10 +175,12 @@ class LyricsCache:
                     plain=list(data.get("plain", [])),
                     instrumental=bool(data.get("instrumental")),
                     found=bool(data.get("found")),
+                    source="lrclib",
                 )
             except (OSError, ValueError):
                 pass
         lyr = fetch_lyrics(title, artist, album, duration)
+        lyr.source = "lrclib"
         try:
             path.write_text(json.dumps({
                 "title": title, "artist": artist, "album": album, "duration": duration,

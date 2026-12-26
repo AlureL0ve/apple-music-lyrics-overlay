@@ -19,10 +19,23 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-SCRIPT = Path(__file__).with_name("smtc_reader.ps1")
+def _reader_path(name: str) -> Path:
+    """Path to smtc_reader.exe / .ps1 next to this module, including PyInstaller onedir."""
+    here = Path(__file__).resolve().with_name(name)
+    if here.exists():
+        return here
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "lyrics_overlay" / name
+        if bundled.exists():
+            return bundled
+    return here
+
+
+SCRIPT = _reader_path("smtc_reader.ps1")
 # Small native reader (built from smtc_reader.cpp). Same JSON lines as the PowerShell
 # reader, but without the PowerShell/.NET runtime, so it uses far less memory.
-NATIVE = Path(__file__).with_name("smtc_reader.exe")
+NATIVE = _reader_path("smtc_reader.exe")
 
 # Hide the PowerShell console window.
 CREATE_NO_WINDOW = 0x08000000
