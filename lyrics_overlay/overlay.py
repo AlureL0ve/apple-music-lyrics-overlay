@@ -495,6 +495,11 @@ class LyricsOverlay(QWidget):
         self.apple_lyrics_ready.connect(self._on_apple_lyrics_ready)
         self._apple_checking = False
         self._apple_checked_at = 0.0
+        # Auto-open Apple Music's lyrics panel once per song when local Apple lyrics are missing.
+        self._apple_load_key: tuple | None = None
+        self._apple_load_count = 0
+        self._apple_load_busy = False
+        self._apple_load_at = 0.0
 
         self.settings_dialog = None  # lazily created SettingsDialog
         self.hotkey_ok = False
@@ -1512,10 +1517,19 @@ class LyricsOverlay(QWidget):
     # ---------- lyrics loading ----------
     def _request_lyrics(self, key: tuple, snap: NowPlaying) -> None:
         self.lyrics_state = "loading"
+        title, artist, album, duration = snap.title, snap.artist, snap.album, snap.duration
 
         def work() -> None:
             try:
-                lyr = self.cache.get(snap.title, snap.artist, snap.album, snap.duration)
+                apple = self.cache.get_apple(title, artist, album, duration)
+                if apple is not None and apple.found:
+                    lyr = apple
+                else:
+                    # Open Apple Music's lyrics panel so it writes the local cache, wait for it,
+                    # then close the panel only if we opened it.
+                    lyr = self._load_apple_lyrics_via_panel(key, title, artist, album, duration)
+                    if lyr is None:
+                        lyr = self.cache.get(title, artist, album, duration)
             except Exception as exc:
                 lyr = Lyrics(error=str(exc))
             self.lyrics_ready.emit(key, lyr)
@@ -1528,12 +1542,78 @@ class LyricsOverlay(QWidget):
         self.lyrics = lyr
         self.lyrics_state = "error" if lyr.error else "ready"
 
+    def _note_apple_load_attempt(self, key: tuple) -> None:
+        if key != self._apple_load_key:
+            self._apple_load_key = key
+            self._apple_load_count = 0
+        self._apple_load_count += 1
+        self._apple_load_at = time.monotonic()
+
+    def _load_apple_lyrics_via_panel(
+        self, key: tuple, title: str, artist: str, album: str, duration: float,
+    ):
+        """Open the lyrics panel if needed, wait for Apple cache, then close if we opened it."""
+        from .apple_lyrics_load import lyrics_panel_state, set_lyrics_panel
+
+        self._note_apple_load_attempt(key)
+        opened_by_us = False
+        try:
+            status = lyrics_panel_state()
+            if status.get("ok") and status.get("state") != "On":
+                opened = set_lyrics_panel(True)
+                opened_by_us = bool(opened.get("ok") and opened.get("toggled"))
+            for _ in range(12):
+                time.sleep(0.5)
+                apple = self.cache.get_apple(title, artist, album, duration)
+                if apple is not None and apple.found:
+                    return apple
+            return None
+        finally:
+            if opened_by_us:
+                try:
+                    set_lyrics_panel(False)
+                except Exception:
+                    pass
+
+    def _trigger_apple_lyrics_load(self, key: tuple, snap: NowPlaying) -> None:
+        """One delayed retry of the lyrics-panel load if Apple lyrics are still missing."""
+        if key != self._apple_load_key:
+            self._apple_load_key = key
+            self._apple_load_count = 0
+            self._apple_load_at = 0.0
+        if self._apple_load_busy:
+            return
+        if self._apple_load_count >= 2:
+            return
+        # First attempt runs inside _request_lyrics; retry only after a short wait.
+        if self._apple_load_count == 0:
+            return
+        now = time.monotonic()
+        if now - self._apple_load_at < 6.0:
+            return
+        self._apple_load_busy = True
+        title, artist, album, duration = snap.title, snap.artist, snap.album, snap.duration
+
+        def work() -> None:
+            try:
+                lyr = self._load_apple_lyrics_via_panel(key, title, artist, album, duration)
+                if lyr is not None and lyr.found:
+                    self.apple_lyrics_ready.emit(key, lyr)
+            except Exception:
+                pass
+            finally:
+                self._apple_load_busy = False
+
+        threading.Thread(target=work, name="apple-lyrics-load", daemon=True).start()
+
     def _maybe_refresh_apple(self, key: tuple, snap: NowPlaying) -> None:
         """If Apple Music caches this song's lyrics after LRCLIB was already shown, switch to them."""
         if self._apple_checking or self.lyrics_state == "loading":
             return
         if self.lyrics is not None and self.lyrics.source == "apple":
             return
+        # One delayed retry of the lyrics-panel load if Apple lyrics still missing.
+        self._trigger_apple_lyrics_load(key, snap)
         now = time.monotonic()
         if now - self._apple_checked_at < 2.0:
             return
