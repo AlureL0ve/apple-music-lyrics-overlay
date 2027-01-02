@@ -8,15 +8,39 @@
 
 專案頁面：<https://github.com/Alurel0ve/apple-music-lyrics-overlay>
 
+### 前置軟體：Ampify
+
+這個懸浮窗需要先安裝 **[Ampify](https://github.com/Shirowwww/ampify)**，並啟用本專案附帶的 **lyrics-bridge** 擴充功能。Ampify 會在 Apple Music 內部讀取目前歌曲的歌詞，lyrics-bridge 再把歌詞寫到 `%USERPROFILE%\Ampify\output\lyrics-bridge\lyrics.json`，懸浮窗讀取這個檔案。這樣不必按 Apple Music 的歌詞按鈕，懸浮窗也不會再打開歌詞面板，所以 Apple Music 可以一直保持最小化，載入歌詞時不會被懸浮窗彈出來。
+
+1. 安裝 Ampify。先關閉 Apple Music，再在 PowerShell 執行 Ampify 官方的安裝指令：
+
+   ```powershell
+   irm https://raw.githubusercontent.com/Shirowwww/ampify/main/scripts/install.ps1 | iex
+   ```
+
+   也可以從 [Ampify 的 Releases](https://github.com/Shirowwww/ampify/releases/latest) 下載。安裝後照平常的方式開啟 Apple Music，Ampify 會一起載入。
+2. 找到 `lyrics-bridge` 資料夾。從原始碼使用時，它在本專案的 `ampify-extension\lyrics-bridge`；使用打包版時，它在解壓後的 `LyricsOverlay\ampify-extension\lyrics-bridge`。
+3. 把整個 `lyrics-bridge` 資料夾複製到 `%USERPROFILE%\Ampify\extensions\`，確認裡面有 `main.js` 和 `manifest.json`。
+4. 啟用這個擴充功能，在 PowerShell 執行：
+
+   ```powershell
+   & "$env:LOCALAPPDATA\Programs\Ampify\ampify.exe" extension enable lyrics-bridge
+   & "$env:LOCALAPPDATA\Programs\Ampify\ampify.exe" apply
+   ```
+
+   如果 Apple Music 當時開著，關閉後再重新開啟，讓擴充功能載入。
+5. 播放一首歌後，確認 `%USERPROFILE%\Ampify\output\lyrics-bridge\lyrics.json` 已經出現，再啟動懸浮窗。
+
 ### 歌詞從哪裡來
 
-1. **先讀 Apple Music 自己的歌詞。** Apple Music for Windows 播放歌曲時，會把歌詞留在本機的快取資料夾（`%LOCALAPPDATA%\Packages\AppleInc.AppleMusicWin_*\AC\INetCache`，檔名以 `syllable-lyrics` 或 `ttmlLyrics` 開頭）。懸浮窗只讀取這些檔案，不會修改或刪除它們。
-2. **Apple Music 沒有這首歌的歌詞時，改查 [LRCLIB](https://lrclib.net)。** LRCLIB 的結果會存在歌詞快取資料夾，同一首歌再次播放時可以直接使用。
-3. **兩邊都沒有歌詞時**，顯示專輯、藝人，以及「無歌詞」。
+1. **先讀 Ampify 的 lyrics-bridge 寫出的歌詞。** 懸浮窗會確認這份檔案的歌名和藝人與目前播放的歌相符，才使用它。
+2. **Ampify 沒有這首歌的歌詞時，改讀 Apple Music 留在本機的歌詞。** Apple Music for Windows 播放歌曲時，可能把歌詞留在本機的快取資料夾（`%LOCALAPPDATA%\Packages\AppleInc.AppleMusicWin_*\AC\INetCache`，檔名以 `syllable-lyrics` 或 `ttmlLyrics` 開頭）。懸浮窗只讀取這些檔案，不會修改或刪除它們。
+3. **前兩者都沒有這首歌的歌詞時，改查 [LRCLIB](https://lrclib.net)。** LRCLIB 的結果會存在歌詞快取資料夾，同一首歌再次播放時可以直接使用。
+4. **三者都沒有歌詞時**，顯示專輯、藝人，以及「無歌詞」。
 
 其他情況：
 
-- 如果先顯示了 LRCLIB 的歌詞，之後 Apple Music 才寫入這首歌的歌詞，懸浮窗大約每 2 秒檢查一次，找到後會改用 Apple Music 的歌詞。
+- 如果先顯示了 LRCLIB 的歌詞，之後 Ampify 或 Apple Music 才寫入這首歌的歌詞，懸浮窗大約每 2 秒檢查一次，找到後會改用 Ampify 或 Apple Music 的歌詞。
 - Apple Music 的歌詞檔裡沒有歌名，只有 Apple 的目錄編號。程式會用 Apple 的公開查詢（iTunes lookup）查出這個編號是哪首歌，再和正在播放的歌比對。這一步需要網路。只要確認是同一首歌，即使歌詞時間軸在歌曲結束前就結束，也會使用這份歌詞。
 - 查不到編號時，只有歌詞的長度對得上、而且沒有其他相近的檔案，才會採用那份歌詞，避免套用別首歌的歌詞。
 - 歌詞只有文字、沒有時間軸時，顯示專輯、藝人，以及「無時間軸」，不顯示歌詞內容。純音樂也顯示「無歌詞」。
@@ -108,6 +132,7 @@
 1. 到 [Releases](https://github.com/Alurel0ve/apple-music-lyrics-overlay/releases) 下載 `LyricsOverlay-windows.zip`。
 2. 把 zip 解壓縮到可以寫入的資料夾。不要直接在 zip 裡執行。
 3. 打開解壓後的 `LyricsOverlay` 資料夾，雙擊 `LyricsOverlay.exe`。不需要安裝 Python。請保留 `_internal` 資料夾。
+4. 使用前請先安裝 Ampify 並啟用 `lyrics-bridge`，步驟見上方「前置軟體：Ampify」。擴充功能在解壓後的 `LyricsOverlay\ampify-extension\lyrics-bridge`。
 
 如果 Windows 顯示 SmartScreen 提示，確認檔案來自這個專案後，可以選「其他資訊」，再選「仍要執行」。
 
@@ -122,6 +147,8 @@ D:\anaconda\python.exe -m lyrics_overlay
 
 也可以雙擊 `run.bat`，或在 VS Code 中執行 `main.py`。
 
+使用前請先安裝 Ampify 並啟用 `lyrics-bridge`，步驟見上方「前置軟體：Ampify」。擴充功能在 `ampify-extension\lyrics-bridge`。
+
 播放資訊由內建的 `smtc_reader.exe` 讀取；如果它無法執行，會改用 Windows 內建的 PowerShell。
 
 ### 專案結構
@@ -133,6 +160,10 @@ apple-music-lyrics-overlay/
 ├─ lyrics_overlay.ico         # 圖示
 ├─ requirements.txt
 ├─ README.md
+├─ ampify-extension/
+│  └─ lyrics-bridge/          # Ampify 擴充功能，把 Apple Music 的歌詞寫成檔案
+│     ├─ main.js
+│     └─ manifest.json
 └─ lyrics_overlay/
    ├─ __main__.py             # 程式入口，避免重複開啟
    ├─ overlay.py              # 歌詞視窗、按鈕、播放控制、右鍵選單、系統匣、快捷鍵
@@ -142,8 +173,10 @@ apple-music-lyrics-overlay/
    ├─ smtc_reader.exe         # 原生讀取程式
    ├─ smtc_reader.cpp         # smtc_reader.exe 的原始碼
    ├─ smtc_reader.ps1         # 備用的 PowerShell 讀取程式
+   ├─ ampify_lyrics.py        # 讀取 Ampify lyrics-bridge 寫出的歌詞
    ├─ apple_lyrics.py         # 讀取 Apple Music 留在本機的歌詞
-   ├─ lyrics.py               # 歌詞查找順序、LRCLIB 下載與快取
+   ├─ apple_lyrics_load.py    # 舊的歌詞面板載入方式，目前不再使用
+   ├─ lyrics.py               # LRCLIB 下載與快取，以及 Apple Music 本機歌詞
    ├─ lrc.py                  # 解析 LRC 時間軸歌詞
    ├─ autostart.py            # 開機時自動啟動
    └─ paths.py                # 決定程式資料夾
@@ -152,7 +185,9 @@ apple-music-lyrics-overlay/
 ### 已知限制
 
 - 只在 Windows 上執行。
-- Apple Music 只有在播放過歌曲、並把歌詞寫入本機快取後，懸浮窗才讀得到這份歌詞。Apple Music 也可能清掉這些快取檔。
+- 要穩定取得 Apple Music 自己的歌詞，需要安裝 Ampify 並啟用 lyrics-bridge。沒有 Ampify 時，懸浮窗只能讀 Apple Music 已經留在本機的歌詞，或改用 LRCLIB。
+- Apple Music 也可能清掉它留在本機的歌詞快取檔。
+- Ampify 會載入 Apple Music 內部，並使用 Apple Music 未公開的內部介面。Apple Music 或 Ampify 更新後，歌詞橋接可能暫時失效。
 - 確認 Apple Music 歌詞屬於哪首歌時，需要能連上 Apple 的公開查詢。
 - 如果鎖定快捷鍵已被其他程式使用，快捷鍵會無法使用。這時可以用系統匣圖示解除鎖定，或改用其他快捷鍵。
 - 歌詞同步程度取決於歌詞資料本身；不準時可以調整提前／延後。
@@ -166,15 +201,39 @@ A small Windows tool that keeps synced lyrics on screen while **Apple Music** is
 
 Project page: <https://github.com/Alurel0ve/apple-music-lyrics-overlay>
 
+### Prerequisite: Ampify
+
+Before using this overlay, install **[Ampify](https://github.com/Shirowwww/ampify)** and enable the **lyrics-bridge** extension included in this project. Ampify reads the current song's lyrics inside Apple Music, and lyrics-bridge writes them to `%USERPROFILE%\Ampify\output\lyrics-bridge\lyrics.json`. The overlay reads that file. You do not need to press Apple Music's lyrics button, and the overlay no longer opens the lyrics panel, so Apple Music can stay minimized and is not popped up by the overlay while lyrics load.
+
+1. Install Ampify. Close Apple Music, then run Ampify's official install command in PowerShell:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/Shirowwww/ampify/main/scripts/install.ps1 | iex
+   ```
+
+   You can also download it from [Ampify releases](https://github.com/Shirowwww/ampify/releases/latest). After installing, open Apple Music as usual. Ampify loads with it.
+2. Find the `lyrics-bridge` folder. When running from source, it is `ampify-extension\lyrics-bridge` in this project. In the packaged version, it is `LyricsOverlay\ampify-extension\lyrics-bridge` after extraction.
+3. Copy the whole `lyrics-bridge` folder to `%USERPROFILE%\Ampify\extensions\`, and make sure it contains `main.js` and `manifest.json`.
+4. Enable the extension. In PowerShell, run:
+
+   ```powershell
+   & "$env:LOCALAPPDATA\Programs\Ampify\ampify.exe" extension enable lyrics-bridge
+   & "$env:LOCALAPPDATA\Programs\Ampify\ampify.exe" apply
+   ```
+
+   If Apple Music is open, close it and open it again so the extension loads.
+5. Play a song, confirm that `%USERPROFILE%\Ampify\output\lyrics-bridge\lyrics.json` has appeared, and then start the overlay.
+
 ### Where the lyrics come from
 
-1. **Apple Music's own lyrics are read first.** While Apple Music for Windows plays a song, it can leave the lyrics in a local cache folder (`%LOCALAPPDATA%\Packages\AppleInc.AppleMusicWin_*\AC\INetCache`, in files whose names start with `syllable-lyrics` or `ttmlLyrics`). The overlay only reads these files. It never changes or deletes them.
-2. **If Apple Music has no lyrics for the song, [LRCLIB](https://lrclib.net) is checked instead.** LRCLIB results are stored in the lyrics cache folder, so the same song can be reused later.
-3. **If neither has lyrics**, the overlay shows the album, the artist, and "No lyrics".
+1. **Lyrics written by Ampify's lyrics-bridge extension are read first.** The overlay uses this file only when its title and artist match the song that is playing.
+2. **If Ampify has no lyrics for the song, lyrics that Apple Music has cached locally are read next.** While Apple Music for Windows plays a song, it may leave the lyrics in a local cache folder (`%LOCALAPPDATA%\Packages\AppleInc.AppleMusicWin_*\AC\INetCache`, in files whose names start with `syllable-lyrics` or `ttmlLyrics`). The overlay only reads these files. It never changes or deletes them.
+3. **If neither of those has lyrics for the song, [LRCLIB](https://lrclib.net) is checked instead.** LRCLIB results are stored in the lyrics cache folder, so the same song can be reused later.
+4. **If none of the three has lyrics**, the overlay shows the album, the artist, and "No lyrics".
 
 Other cases:
 
-- If LRCLIB lyrics are already shown and Apple Music writes this song's lyrics later, the overlay checks about every 2 seconds and switches to the Apple Music lyrics when it finds them.
+- If LRCLIB lyrics are already shown and Ampify or Apple Music writes this song's lyrics later, the overlay checks about every 2 seconds and switches to the Ampify or Apple Music lyrics when it finds them.
 - Apple Music's lyric files contain an Apple catalog id, not the song title. The program looks up that id with Apple's public iTunes lookup service and compares the result with the song that is playing. This step needs the internet. Once the song is confirmed, the lyrics are used even if the lyric timeline ends before the song ends.
 - If the id cannot be looked up, a file is used only when its length matches and no other file is a similar match, so another song's lyrics are not applied.
 - If the lyrics have text but no timeline, the overlay shows the album, the artist, and "No timeline", and does not show the lyric text. Instrumental tracks show "No lyrics".
@@ -266,6 +325,7 @@ Click the cross icon on the overlay, or choose "Quit" from the right-click menu.
 1. Download `LyricsOverlay-windows.zip` from [Releases](https://github.com/Alurel0ve/apple-music-lyrics-overlay/releases).
 2. Extract the zip to a folder you can write to. Do not run it from inside the zip.
 3. Open the extracted `LyricsOverlay` folder and double-click `LyricsOverlay.exe`. Python is not required. Keep the `_internal` folder.
+4. Before using it, install Ampify and enable `lyrics-bridge`, as described in "Prerequisite: Ampify" above. The extension is in the extracted `LyricsOverlay\ampify-extension\lyrics-bridge` folder.
 
 If Windows shows a SmartScreen prompt, and you have confirmed that the file comes from this project, choose "More info" and then "Run anyway".
 
@@ -280,6 +340,8 @@ D:\anaconda\python.exe -m lyrics_overlay
 
 You can also double-click `run.bat`, or run `main.py` in VS Code.
 
+Before using it, install Ampify and enable `lyrics-bridge`, as described in "Prerequisite: Ampify" above. The extension is in `ampify-extension\lyrics-bridge`.
+
 Playback information is read by the built-in `smtc_reader.exe`. If it cannot run, the PowerShell that comes with Windows is used instead.
 
 ### Project structure
@@ -291,6 +353,10 @@ apple-music-lyrics-overlay/
 ├─ lyrics_overlay.ico         # Icon
 ├─ requirements.txt
 ├─ README.md
+├─ ampify-extension/
+│  └─ lyrics-bridge/          # Ampify extension that writes Apple Music lyrics to a file
+│     ├─ main.js
+│     └─ manifest.json
 └─ lyrics_overlay/
    ├─ __main__.py             # Program entry point; prevents opening it twice
    ├─ overlay.py              # Lyrics window, buttons, playback controls, right-click menu, system tray, shortcuts
@@ -300,8 +366,10 @@ apple-music-lyrics-overlay/
    ├─ smtc_reader.exe         # Native reader
    ├─ smtc_reader.cpp         # Source code of smtc_reader.exe
    ├─ smtc_reader.ps1         # Fallback PowerShell reader
+   ├─ ampify_lyrics.py        # Reads lyrics written by the Ampify lyrics-bridge extension
    ├─ apple_lyrics.py         # Reads lyrics that Apple Music has cached locally
-   ├─ lyrics.py               # Lyric lookup order, LRCLIB download, and cache
+   ├─ apple_lyrics_load.py    # Older lyrics-panel loading method, no longer used
+   ├─ lyrics.py               # LRCLIB download and cache, and Apple Music's local lyrics
    ├─ lrc.py                  # Parses LRC timed lyrics
    ├─ autostart.py            # Start with Windows
    └─ paths.py                # Chooses the program folder
@@ -310,7 +378,9 @@ apple-music-lyrics-overlay/
 ### Known limitations
 
 - It runs only on Windows.
-- The overlay can read Apple Music's lyrics only after Apple Music has played the song and written the lyrics to its local cache. Apple Music may also clear these cache files.
+- To reliably get Apple Music's own lyrics, Ampify must be installed and lyrics-bridge must be enabled. Without Ampify, the overlay can only read lyrics that Apple Music has already cached locally, or fall back to LRCLIB.
+- Apple Music may also clear the lyric files it has cached locally.
+- Ampify loads inside Apple Music and uses Apple Music's unpublished internal interfaces. After an Apple Music or Ampify update, the lyrics bridge may stop working for a while.
 - Confirming which song an Apple Music lyric file belongs to requires access to Apple's public lookup service.
 - If the lock shortcut is already used by another program, the shortcut will not work. In that case, unlock from the system tray icon, or choose another shortcut.
 - How well the lyrics stay in sync depends on the lyric data itself. If it is off, adjust the earlier/later timing.

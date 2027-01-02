@@ -1,0 +1,14 @@
+{
+  "id": "lyrics-bridge",
+  "name": "Lyrics bridge",
+  "version": "1.0.0",
+  "kind": "extension",
+  "author": "AlureL0ve",
+  "description": "Writes Apple Music lyrics from Ampify to a JSON file for the lyrics overlay.",
+  "kitApi": "1.0",
+  "minAmpify": "2.0.0",
+  "main": "main.js",
+  "permissions": ["player.read", "fs.output"]
+}
+
+

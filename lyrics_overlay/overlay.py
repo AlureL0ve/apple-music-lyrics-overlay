@@ -1521,15 +1521,7 @@ class LyricsOverlay(QWidget):
 
         def work() -> None:
             try:
-                apple = self.cache.get_apple(title, artist, album, duration)
-                if apple is not None and apple.found:
-                    lyr = apple
-                else:
-                    # Open Apple Music's lyrics panel so it writes the local cache, wait for it,
-                    # then close the panel only if we opened it.
-                    lyr = self._load_apple_lyrics_via_panel(key, title, artist, album, duration)
-                    if lyr is None:
-                        lyr = self.cache.get(title, artist, album, duration)
+                lyr = self._load_lyrics_without_panel(title, artist, album, duration)
             except Exception as exc:
                 lyr = Lyrics(error=str(exc))
             self.lyrics_ready.emit(key, lyr)
@@ -1549,31 +1541,25 @@ class LyricsOverlay(QWidget):
         self._apple_load_count += 1
         self._apple_load_at = time.monotonic()
 
-    def _load_apple_lyrics_via_panel(
-        self, key: tuple, title: str, artist: str, album: str, duration: float,
+    def _load_lyrics_without_panel(
+        self, title: str, artist: str, album: str, duration: float,
     ):
-        """Open the lyrics panel if needed, wait for Apple cache, then close if we opened it."""
-        from .apple_lyrics_load import lyrics_panel_state, set_lyrics_panel
+        """Ampify first, then Apple Music's local cache, then LRCLIB.
 
-        self._note_apple_load_attempt(key)
-        opened_by_us = False
-        try:
-            status = lyrics_panel_state()
-            if status.get("ok") and status.get("state") != "On":
-                opened = set_lyrics_panel(True)
-                opened_by_us = bool(opened.get("ok") and opened.get("toggled"))
-            for _ in range(12):
-                time.sleep(0.5)
-                apple = self.cache.get_apple(title, artist, album, duration)
-                if apple is not None and apple.found:
-                    return apple
-            return None
-        finally:
-            if opened_by_us:
-                try:
-                    set_lyrics_panel(False)
-                except Exception:
-                    pass
+        Does not open or close Apple Music's lyrics panel, so a minimized
+        Apple Music window is not restored by the overlay.
+        """
+        from .ampify_lyrics import find_ampify_lyrics
+
+        for _ in range(8):
+            ampify = find_ampify_lyrics(title, artist, album, duration)
+            if ampify is not None and ampify.found:
+                return ampify
+            time.sleep(0.4)
+        apple = self.cache.get_apple(title, artist, album, duration)
+        if apple is not None and apple.found:
+            return apple
+        return self.cache.get(title, artist, album, duration)
 
     def _trigger_apple_lyrics_load(self, key: tuple, snap: NowPlaying) -> None:
         """One delayed retry of the lyrics-panel load if Apple lyrics are still missing."""
@@ -1596,7 +1582,7 @@ class LyricsOverlay(QWidget):
 
         def work() -> None:
             try:
-                lyr = self._load_apple_lyrics_via_panel(key, title, artist, album, duration)
+                lyr = self._load_lyrics_without_panel(title, artist, album, duration)
                 if lyr is not None and lyr.found:
                     self.apple_lyrics_ready.emit(key, lyr)
             except Exception:
@@ -1610,10 +1596,8 @@ class LyricsOverlay(QWidget):
         """If Apple Music caches this song's lyrics after LRCLIB was already shown, switch to them."""
         if self._apple_checking or self.lyrics_state == "loading":
             return
-        if self.lyrics is not None and self.lyrics.source == "apple":
+        if self.lyrics is not None and self.lyrics.source in ("apple", "ampify"):
             return
-        # One delayed retry of the lyrics-panel load if Apple lyrics still missing.
-        self._trigger_apple_lyrics_load(key, snap)
         now = time.monotonic()
         if now - self._apple_checked_at < 2.0:
             return
@@ -1623,7 +1607,10 @@ class LyricsOverlay(QWidget):
 
         def work() -> None:
             try:
-                lyr = self.cache.get_apple(title, artist, album, duration)
+                from .ampify_lyrics import find_ampify_lyrics
+                lyr = find_ampify_lyrics(title, artist, album, duration)
+                if lyr is None or not lyr.found:
+                    lyr = self.cache.get_apple(title, artist, album, duration)
             except Exception:
                 lyr = None
             self.apple_lyrics_ready.emit(key, lyr)
@@ -1634,7 +1621,7 @@ class LyricsOverlay(QWidget):
         self._apple_checking = False
         if key != self.song_key or lyr is None or not lyr.found:
             return
-        if self.lyrics is not None and self.lyrics.source == "apple" and self.lyrics_state == "ready":
+        if self.lyrics is not None and self.lyrics.source in ("apple", "ampify") and self.lyrics_state == "ready":
             return
         self.lyrics = lyr
         self.lyrics_state = "ready"
